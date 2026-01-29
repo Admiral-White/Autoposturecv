@@ -1,0 +1,37 @@
+# System Configuration
+system:
+  fps: 30
+  resolution: [1920, 1080]
+  num_cameras: 3
+  sync_method: audio_clap
+
+# Pose Estimation
+pose_estimation:
+  primary_model: mediapipe
+  fallback_model: mmpose
+  min_detection_confidence: 0.7
+  min_tracking_confidence: 0.5
+  model_complexity: 2
+  smooth_landmarks: true
+
+# Biomechanics
+biomechanics:
+  joints_of_interest: [neck, trunk, upper_arms, shoulders, elbows, wrists, hips, knees, ankles]
+  calculate_velocity: true
+  smoothing_window: 5
+  filter_type: savgol
+
+# Analysis
+analysis:
+  percentile_levels: [50, 90, 95]
+  angle_thresholds: [20, 30, 45, 60]
+  velocity_thresholds: [10, 20, 30]  # degrees/second
+  rula_enabled: true
+  reba_enabled: true
+
+# Output
+output:
+  formats: [csv, json, pdf, mp4]
+  video_codec: h264
+  generate_summary: true
+  generate_plots: true

@@ -1,0 +1,30 @@
+# IDE Settings
+.idea/
+*.iml
+
+# Virtual Environment
+cvenv/
+venv/
+ENV/
+
+# Project Specific Heavy Folders
+results/
+reports/
+figures/
+
+# Files to ignore by extension
+*.bat
+*.md
+# If you want to keep your README, uncomment the next line:
+!README.md
+
+# Python Cache
+__pycache__/
+*.py[cod]
+
+# Large media files
+*.mp4
+*.mov
+*.avi
+*.weights
+*.h5

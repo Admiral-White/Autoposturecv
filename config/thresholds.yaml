@@ -1,0 +1,42 @@
+# Ergonomic Thresholds
+thresholds:
+  # Angle thresholds (degrees)
+  neck:
+    neutral: [0, 15]
+    moderate: [15, 30]
+    high: [30, 45]
+    extreme: [45, 999]
+
+  trunk:
+    neutral: [0, 20]
+    moderate: [20, 45]
+    high: [45, 60]
+    extreme: [60, 999]
+
+  upper_arms:
+    neutral: [0, 20]
+    moderate: [20, 45]
+    high: [45, 90]
+    extreme: [90, 999]
+
+  # Movement speed thresholds (degrees/second)
+  velocity:
+    neck:
+      low: [0, 15]
+      moderate: [15, 30]
+      high: [30, 999]
+
+    trunk:
+      low: [0, 20]
+      moderate: [20, 40]
+      high: [40, 999]
+
+    upper_arms:
+      low: [0, 30]
+      moderate: [30, 60]
+      high: [60, 999]
+
+  # Time proportion thresholds
+  time_proportions:
+    bent_thresholds: [20, 30, 45, 60]
+    min_duration: 2.0  # seconds
