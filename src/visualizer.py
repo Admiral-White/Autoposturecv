@@ -1,715 +1,946 @@
-import matplotlib.pyplot as plt
-import seaborn as sns
+"""
+Visualization module for AutoPostureCV.
+Creates comprehensive plots and charts from ergonomic analysis results.
+"""
+
+import os
 import numpy as np
 import pandas as pd
+import matplotlib.pyplot as plt
+import seaborn as sns
 import cv2
-from typing import Dict, List, Optional
-import os
-from datetime import datetime
+from typing import Dict, List, Optional, Tuple
+import logging
+from pathlib import Path
+
 from .utils import setup_logging
 
 logger = setup_logging()
 
 
 class ResultVisualizer:
-    """Visualize analysis results with plots and video overlays"""
+    """
+    Creates visualizations from ergonomic analysis results.
+
+    Generates:
+    - Percentile analysis plots
+    - Time proportion charts
+    - Movement speed analysis
+    - Risk assessment visualizations
+    - Joint time series plots
+    - Exposure heatmaps
+    - Posture classification charts
+    - Combined summary plots
+    """
 
     def __init__(self, config: Dict):
+        """
+        Initialize the visualizer.
+
+        Args:
+            config: Configuration dictionary with visualization settings
+        """
         self.config = config
-        self.setup_plotting_style()
+        viz_config = config.get('visualization', {})
 
-    def setup_plotting_style(self):
-        """Setup consistent plotting style"""
-        plt.style.use('seaborn-v0_8-darkgrid')
-        sns.set_palette("husl")
-        self.colors = plt.cm.viridis(np.linspace(0, 1, 5))
+        self.style = viz_config.get('style', 'seaborn-v0_8-darkgrid')
+        self.figure_size = viz_config.get('figure_size', [12, 8])
+        self.dpi = viz_config.get('dpi', 100)
+        self.colors = viz_config.get('colors', {
+            'neutral': 'green',
+            'moderate': 'yellow',
+            'high': 'orange',
+            'extreme': 'red',
+            'very_high': 'darkred'
+        })
 
-    def create_summary_plots(self, analysis_results: Dict, output_dir: str):
-        """Create comprehensive summary plots"""
-        os.makedirs(output_dir, exist_ok=True)
-        
-        # Transform analysis results to expected format
-        transformed = self._transform_analysis_results(analysis_results)
+        plt.style.use(self.style)
+        logger.info(f"ResultVisualizer initialized with style: {self.style}")
 
-        # 1. Percentile Plot
-        self._plot_percentiles(transformed.get('percentiles', {}), output_dir)
+    def plot_percentile_analysis(self, results: Dict, save_path: str = './figures',
+                                 show: bool = False, dpi: int = 100,
+                                 format: str = 'png') -> List[str]:
+        """
+        Create percentile analysis plots for all joints.
 
-        # 2. Time Proportion Plot
-        self._plot_time_proportions(transformed.get('time_proportions', {}), output_dir)
+        Args:
+            results: Analysis results dictionary
+            save_path: Directory to save plots
+            show: Whether to display plots
+            dpi: Resolution for saved plots
+            format: Output format (png, pdf, svg, jpg)
 
-        # 3. Movement Speed Plot
-        self._plot_movement_speeds(transformed.get('movement_characteristics', {}), output_dir)
+        Returns:
+            List of saved file paths
+        """
+        os.makedirs(save_path, exist_ok=True)
+        saved_files = []
 
-        # 4. Risk Assessment Plot
-        self._plot_risk_assessment(transformed.get('risk_assessment', {}), output_dir)
+        if 'time_series_stats' not in results:
+            logger.warning("No time series stats found in results")
+            return saved_files
 
-        # 5. Combined Summary Figure
-        self._create_combined_summary(analysis_results, output_dir)
-    
-    def _transform_analysis_results(self, results: Dict) -> Dict:
-        """Transform analysis results to visualizer-expected format"""
-        transformed = {}
-        
-        # Extract percentiles from risk_summary
-        risk_summary = results.get('risk_summary', {})
-        percentiles = {}
-        for joint in ['neck', 'trunk', 'upper_arms']:
-            if joint in risk_summary:
-                data = risk_summary[joint]
-                percentiles[f'{joint}_angle'] = {
-                    'p50': data.get('mean_angle', 0),
-                    'p90': data.get('p95_angle', 0),
-                    'p95': data.get('p95_angle', 0)
-                }
-                if 'mean_velocity' in data:
-                    percentiles[f'{joint}_angle_velocity'] = {
-                        'p50': data.get('mean_velocity', 0),
-                        'p90': data.get('p95_velocity', 0),
-                        'p95': data.get('max_velocity', 0)
-                    }
-        transformed['percentiles'] = percentiles
-        
-        # Transform exposure_analysis to time_proportions
-        exposure = results.get('exposure_analysis', {})
-        time_proportions = {}
-        for joint in ['neck', 'trunk', 'upper_arms']:
-            if joint in exposure:
-                joint_key = f'{joint}_angle'
-                time_proportions[joint_key] = {}
-                for threshold in ['>20deg', '>30deg', '>45deg', '>60deg']:
-                    if threshold in exposure[joint]:
-                        # Calculate percentage from exposure index (approximate)
-                        exp_idx = exposure[joint][threshold]['exposure_index']
-                        percentage = min(exp_idx * 10, 100)  # Rough conversion
-                        time_proportions[joint_key][threshold] = {
-                            'percentage': percentage,
-                            'proportion': percentage / 100
-                        }
-        transformed['time_proportions'] = time_proportions
-        
-        # Extract movement characteristics from risk_summary
-        movement_chars = {}
-        for joint in ['neck', 'trunk', 'upper_arms']:
-            if joint in risk_summary and 'mean_velocity' in risk_summary[joint]:
-                data = risk_summary[joint]
-                movement_chars[joint] = {
-                    'mean_speed': data.get('mean_velocity', 0),
-                    'max_speed': data.get('max_velocity', 0),
-                    'p50_speed': data.get('mean_velocity', 0),
-                    'p90_speed': data.get('p95_velocity', 0),
-                    'time_static': 0.2,  # Placeholder
-                    'time_moving': 0.8   # Placeholder
-                }
-        transformed['movement_characteristics'] = movement_chars
-        
-        # Map RULA/REBA/RAMP to risk_assessment
-        rula = results.get('rula_analysis', {})
-        reba = results.get('reba_analysis', {})
-        ramp = results.get('ramp_analysis', {})
-        
-        transformed['risk_assessment'] = {
-            'rula': rula,
-            'reba': {
-                'mean_score': reba.get('mean_score', 0),
-                'max_score': reba.get('max_score', 0),
-                'p95_score': reba.get('p95_score', 0),
-                'risk_levels': reba.get('risk_level_distribution', {})
-            },
-            'ramp': ramp,
-            'posture_classification': results.get('posture_classification', {})
-        }
-        
-        return transformed
+        stats = results['time_series_stats']
 
-    def _plot_percentiles(self, percentiles: Dict, output_dir: str):
-        """Plot 50th and 90th percentiles for angles and velocities"""
-        fig, axes = plt.subplots(2, 2, figsize=(14, 10))
-        fig.suptitle('Percentile Analysis of Joint Angles and Velocities', fontsize=16, fontweight='bold')
+        # Prepare data for plotting
+        joints = []
+        p50_values = []
+        p90_values = []
+        p95_values = []
 
-        # Angle percentiles
-        angle_data = {}
-        for angle_name, p_data in percentiles.items():
-            if 'angle' in angle_name and 'velocity' not in angle_name:
-                angle_data[angle_name] = p_data
+        for joint, joint_stats in stats.items():
+            joints.append(joint.replace('_', ' ').title())
+            p50_values.append(joint_stats.get('p50', 0))
+            p90_values.append(joint_stats.get('p90', 0))
+            p95_values.append(joint_stats.get('p95', 0))
 
-        if angle_data:
-            ax1 = axes[0, 0]
-            angle_names = list(angle_data.keys())
-            p50_values = [angle_data[name].get('p50', 0) for name in angle_names]
-            p90_values = [angle_data[name].get('p90', 0) for name in angle_names]
+        if not joints:
+            return saved_files
 
-            x = np.arange(len(angle_names))
-            width = 0.35
+        # Create plot
+        fig, ax = plt.subplots(figsize=(12, max(6, len(joints) * 0.4)))
+        x = np.arange(len(joints))
+        width = 0.25
 
-            bars1 = ax1.bar(x - width / 2, p50_values, width, label='P50 (Typical)', color=self.colors[0], alpha=0.8)
-            bars2 = ax1.bar(x + width / 2, p90_values, width, label='P90 (Peak)', color=self.colors[2], alpha=0.8)
+        ax.barh(x - width, p50_values, width, label='P50 (Median)',
+                color='blue', alpha=0.7)
+        ax.barh(x, p90_values, width, label='P90',
+                color='orange', alpha=0.7)
+        ax.barh(x + width, p95_values, width, label='P95',
+                color='red', alpha=0.7)
 
-            # Add threshold reference lines
-            ax1.axhline(y=20, color='green', linestyle='--', alpha=0.5, label='Safe (<20°)')
-            ax1.axhline(y=45, color='orange', linestyle='--', alpha=0.5, label='Warning (45°)')
-            ax1.axhline(y=60, color='red', linestyle='--', alpha=0.5, label='Danger (60°)')
+        ax.set_xlabel('Angle (degrees)')
+        ax.set_title('Percentile Analysis by Joint')
+        ax.set_yticks(x)
+        ax.set_yticklabels(joints)
+        ax.legend()
+        ax.grid(True, alpha=0.3)
 
-            ax1.set_xlabel('Joint Angles', fontweight='bold')
-            ax1.set_ylabel('Angle (degrees)', fontweight='bold')
-            ax1.set_title('Angle Percentiles with Risk Thresholds', fontweight='bold')
-            ax1.set_xticks(x)
-            ax1.set_xticklabels([name.replace('_', ' ').title() for name in angle_names], rotation=45, ha='right')
-            ax1.legend(loc='upper left', fontsize=9)
-            ax1.grid(True, alpha=0.3)
-            
-            # Add value labels on bars
-            for bars in [bars1, bars2]:
-                for bar in bars:
-                    height = bar.get_height()
-                    if height > 0:
-                        ax1.text(bar.get_x() + bar.get_width()/2., height,
-                                f'{height:.1f}', ha='center', va='bottom', fontsize=8)
-        else:
-            ax1 = axes[0, 0]
-            ax1.text(0.5, 0.5, 'NO ANGLE DATA AVAILABLE\n\nPossible reasons:\n• No poses detected in video\n• Insufficient landmark visibility\n• Video processing incomplete',
-                    ha='center', va='center', transform=ax1.transAxes, fontsize=11,
-                    bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.8))
-            ax1.set_title('Angle Percentiles', fontweight='bold')
-            ax1.axis('off')
-
-        # Velocity percentiles
-        velocity_data = {}
-        for vel_name, p_data in percentiles.items():
-            if 'velocity' in vel_name:
-                velocity_data[vel_name] = p_data
-
-        if velocity_data:
-            ax2 = axes[0, 1]
-            vel_names = list(velocity_data.keys())
-            p50_vel = [velocity_data[name].get('p50', 0) for name in vel_names]
-            p90_vel = [velocity_data[name].get('p90', 0) for name in vel_names]
-
-            x = np.arange(len(vel_names))
-            width = 0.35
-
-            bars1 = ax2.bar(x - width / 2, p50_vel, width, label='P50 (Typical)', color=self.colors[1], alpha=0.8)
-            bars2 = ax2.bar(x + width / 2, p90_vel, width, label='P90 (Peak)', color=self.colors[3], alpha=0.8)
-
-            # Add velocity threshold lines
-            ax2.axhline(y=15, color='green', linestyle='--', alpha=0.5, label='Slow (<15°/s)')
-            ax2.axhline(y=30, color='orange', linestyle='--', alpha=0.5, label='Fast (30°/s)')
-
-            ax2.set_xlabel('Joint Velocities', fontweight='bold')
-            ax2.set_ylabel('Velocity (degrees/second)', fontweight='bold')
-            ax2.set_title('Velocity Percentiles with Speed Thresholds', fontweight='bold')
-            ax2.set_xticks(x)
-            ax2.set_xticklabels([name.replace('_', ' ').replace('velocity', '').title() for name in vel_names], rotation=45, ha='right')
-            ax2.legend(loc='upper left', fontsize=9)
-            ax2.grid(True, alpha=0.3)
-            
-            # Add value labels
-            for bars in [bars1, bars2]:
-                for bar in bars:
-                    height = bar.get_height()
-                    if height > 0:
-                        ax2.text(bar.get_x() + bar.get_width()/2., height,
-                                f'{height:.1f}', ha='center', va='bottom', fontsize=8)
-        else:
-            ax2 = axes[0, 1]
-            ax2.text(0.5, 0.5, 'NO VELOCITY DATA AVAILABLE\n\nVelocity requires:\n• Multiple frames with valid poses\n• Temporal tracking enabled\n• Sufficient frame rate',
-                    ha='center', va='center', transform=ax2.transAxes, fontsize=11,
-                    bbox=dict(boxstyle='round', facecolor='lightblue', alpha=0.8))
-            ax2.set_title('Velocity Percentiles', fontweight='bold')
-            ax2.axis('off')
-
-        # Angle distribution over time (placeholder - would need time series data)
-        axes[1, 0].text(0.5, 0.5, 'TIME SERIES ANALYSIS\n\nShows angle changes over time\n\nRequires:\n• Full angle dataset\n• Timestamp information\n• Continuous tracking',
-                        ha='center', va='center', transform=axes[1, 0].transAxes, fontsize=10,
-                        bbox=dict(boxstyle='round', facecolor='lightyellow', alpha=0.8))
-        axes[1, 0].set_title('Angle Time Series (Not Implemented)', fontweight='bold')
-        axes[1, 0].axis('off')
-
-        # Risk score distribution
-        axes[1, 1].text(0.5, 0.5, 'RISK SCORE DISTRIBUTION\n\nShows RULA/REBA score frequency\n\nSee Risk Assessment plot\nfor detailed scores',
-                        ha='center', va='center', transform=axes[1, 1].transAxes, fontsize=10,
-                        bbox=dict(boxstyle='round', facecolor='lightcoral', alpha=0.8))
-        axes[1, 1].set_title('Risk Assessment (See Separate Plot)', fontweight='bold')
-        axes[1, 1].axis('off')
+        # Add threshold lines
+        for thresh in [20, 30, 45, 60]:
+            ax.axvline(x=thresh, color='gray', linestyle='--', alpha=0.5,
+                       label=f'Threshold {thresh}°' if thresh == 20 else "")
 
         plt.tight_layout()
-        plt.savefig(os.path.join(output_dir, 'percentile_analysis.png'), dpi=300, bbox_inches='tight')
-        plt.close()
 
-    def _plot_time_proportions(self, time_props: Dict, output_dir: str):
-        """Plot proportion of time spent beyond threshold angles"""
-        if not time_props:
-            return
+        # Save
+        filename = f"percentile_analysis.{format}"
+        filepath = os.path.join(save_path, filename)
+        plt.savefig(filepath, dpi=dpi, bbox_inches='tight')
+        saved_files.append(filepath)
+        logger.info(f"Saved percentile plot to {filepath}")
 
-        fig, axes = plt.subplots(2, 2, figsize=(12, 10))
-        fig.suptitle('Time Proportion Analysis: Percentage of Time Beyond Threshold Angles', fontsize=16)
+        if show:
+            plt.show()
+        else:
+            plt.close()
 
-        # Prepare data for each joint
-        joints = ['neck_angle', 'trunk_angle', 'upper_arms_angle', 'trunk_flexion']
+        return saved_files
 
-        for idx, joint in enumerate(joints):
-            if joint in time_props:
-                ax = axes[idx // 2, idx % 2]
+    def plot_time_proportions(self, results: Dict, save_path: str = './figures',
+                              show: bool = False, dpi: int = 100,
+                              format: str = 'png') -> List[str]:
+        """
+        Create time proportion analysis plots.
 
-                thresholds = sorted(time_props[joint].keys())
-                percentages = [time_props[joint][t]['percentage'] for t in thresholds]
-                threshold_values = [float(t.replace('>', '').replace('deg', '')) for t in thresholds]
+        Args:
+            results: Analysis results dictionary
+            save_path: Directory to save plots
+            show: Whether to display plots
+            dpi: Resolution for saved plots
+            format: Output format
 
-                bars = ax.bar(range(len(thresholds)), percentages, color=self.colors[:len(thresholds)])
+        Returns:
+            List of saved file paths
+        """
+        os.makedirs(save_path, exist_ok=True)
+        saved_files = []
 
-                # Add value labels on bars
-                for bar, percentage in zip(bars, percentages):
-                    height = bar.get_height()
-                    ax.text(bar.get_x() + bar.get_width() / 2., height + 0.5,
-                            f'{percentage:.1f}%', ha='center', va='bottom', fontsize=9)
+        if 'risk_summary' not in results:
+            logger.warning("No risk summary found in results")
+            return saved_files
 
-                ax.set_xlabel('Threshold (degrees)')
-                ax.set_ylabel('Percentage of Time')
-                ax.set_title(f'{joint.replace("_", " ").title()}')
-                ax.set_xticks(range(len(thresholds)))
-                ax.set_xticklabels([f'>{v}°' for v in threshold_values])
-                ax.set_ylim([0, max(percentages) * 1.2 if max(percentages) > 0 else 100])
-                ax.grid(True, alpha=0.3)
+        summary = results['risk_summary']
 
+        # Extract time above thresholds
+        data = []
+        joints = []
+
+        for joint, joint_summary in summary.items():
+            if joint == 'overall':
+                continue
+
+            joint_name = joint.replace('_', ' ').title()
+            joints.append(joint_name)
+
+            row = {'Joint': joint_name}
+            for thresh in [20, 30, 45, 60]:
+                key = f'time_above_{thresh}'
+                if key in joint_summary:
+                    row[f'>{thresh}°'] = joint_summary[key] * 100
+            data.append(row)
+
+        if not data:
+            return saved_files
+
+        df = pd.DataFrame(data)
+        df.set_index('Joint', inplace=True)
+
+        # Create stacked bar chart
+        fig, ax = plt.subplots(figsize=(12, 6))
+
+        df.plot(kind='bar', stacked=True, ax=ax, colormap='YlOrRd')
+
+        ax.set_xlabel('Joint')
+        ax.set_ylabel('Percentage of Time (%)')
+        ax.set_title('Time Spent Above Angle Thresholds')
+        ax.legend(title='Threshold')
+        ax.grid(True, alpha=0.3, axis='y')
+
+        plt.xticks(rotation=45, ha='right')
         plt.tight_layout()
-        plt.savefig(os.path.join(output_dir, 'time_proportions.png'), dpi=300, bbox_inches='tight')
-        plt.close()
 
-    def _plot_movement_speeds(self, movement_stats: Dict, output_dir: str):
-        """Plot movement speed characteristics"""
-        if not movement_stats:
-            return
+        # Save
+        filename = f"time_proportions.{format}"
+        filepath = os.path.join(save_path, filename)
+        plt.savefig(filepath, dpi=dpi, bbox_inches='tight')
+        saved_files.append(filepath)
+        logger.info(f"Saved time proportions plot to {filepath}")
 
-        fig, axes = plt.subplots(2, 2, figsize=(12, 10))
-        fig.suptitle('Movement Speed Analysis', fontsize=16)
+        if show:
+            plt.show()
+        else:
+            plt.close()
 
-        joints = list(movement_stats.keys())
+        return saved_files
 
-        # Plot 1: Mean and Max Speeds
-        ax1 = axes[0, 0]
-        mean_speeds = [movement_stats[j].get('mean_speed', 0) for j in joints]
-        max_speeds = [movement_stats[j].get('max_speed', 0) for j in joints]
+    def plot_movement_speeds(self, results: Dict, save_path: str = './figures',
+                             show: bool = False, dpi: int = 100,
+                             format: str = 'png') -> List[str]:
+        """
+        Create movement speed analysis plots.
+
+        Args:
+            results: Analysis results dictionary
+            save_path: Directory to save plots
+            show: Whether to display plots
+            dpi: Resolution for saved plots
+            format: Output format
+
+        Returns:
+            List of saved file paths
+        """
+        os.makedirs(save_path, exist_ok=True)
+        saved_files = []
+
+        if 'movement_analysis' not in results:
+            logger.warning("No movement analysis found in results")
+            return saved_files
+
+        movement = results['movement_analysis']
+
+        if 'velocity_stats' not in movement:
+            return saved_files
+
+        # Prepare data
+        joints = []
+        mean_vel = []
+        max_vel = []
+        p95_vel = []
+
+        for joint, stats in movement['velocity_stats'].items():
+            joints.append(joint.replace('_', ' ').title())
+            mean_vel.append(stats.get('mean_velocity', 0))
+            max_vel.append(stats.get('max_velocity', 0))
+            p95_vel.append(stats.get('p95_velocity', 0))
+
+        if not joints:
+            return saved_files
+
+        # Create grouped bar chart
+        fig, ax = plt.subplots(figsize=(12, 6))
 
         x = np.arange(len(joints))
-        width = 0.35
+        width = 0.25
 
-        ax1.bar(x - width / 2, mean_speeds, width, label='Mean Speed', color=self.colors[0])
-        ax1.bar(x + width / 2, max_speeds, width, label='Max Speed', color=self.colors[1])
+        ax.bar(x - width, mean_vel, width, label='Mean', color='blue', alpha=0.7)
+        ax.bar(x, p95_vel, width, label='P95', color='orange', alpha=0.7)
+        ax.bar(x + width, max_vel, width, label='Max', color='red', alpha=0.7)
 
-        ax1.set_xlabel('Joints')
-        ax1.set_ylabel('Speed (degrees/second)')
-        ax1.set_title('Movement Speed Statistics')
-        ax1.set_xticks(x)
-        ax1.set_xticklabels([j.title() for j in joints])
-        ax1.legend()
-        ax1.grid(True, alpha=0.3)
-
-        # Plot 2: Percentile Speeds
-        ax2 = axes[0, 1]
-        p50_speeds = [movement_stats[j].get('p50_speed', 0) for j in joints]
-        p90_speeds = [movement_stats[j].get('p90_speed', 0) for j in joints]
-
-        ax2.bar(x - width / 2, p50_speeds, width, label='50th Percentile', color=self.colors[2])
-        ax2.bar(x + width / 2, p90_speeds, width, label='90th Percentile', color=self.colors[3])
-
-        ax2.set_xlabel('Joints')
-        ax2.set_ylabel('Speed (degrees/second)')
-        ax2.set_title('Speed Percentiles')
-        ax2.set_xticks(x)
-        ax2.set_xticklabels([j.title() for j in joints])
-        ax2.legend()
-        ax2.grid(True, alpha=0.3)
-
-        # Plot 3: Time Static vs Moving
-        ax3 = axes[1, 0]
-        time_static = [movement_stats[j].get('time_static', 0) * 100 for j in joints]
-        time_moving = [movement_stats[j].get('time_moving', 0) * 100 for j in joints]
-
-        ax3.bar(x - width / 2, time_static, width, label='Static (<5°/s)', color=self.colors[0])
-        ax3.bar(x + width / 2, time_moving, width, label='Moving (≥5°/s)', color=self.colors[2])
-
-        ax3.set_xlabel('Joints')
-        ax3.set_ylabel('Percentage of Time (%)')
-        ax3.set_title('Time Allocation: Static vs Moving')
-        ax3.set_xticks(x)
-        ax3.set_xticklabels([j.title() for j in joints])
-        ax3.legend()
-        ax3.grid(True, alpha=0.3)
-
-        # Plot 4: Speed Distribution (placeholder)
-        axes[1, 1].text(0.5, 0.5, 'Speed Distribution Analysis\n(Requires full velocity dataset)',
-                        ha='center', va='center', transform=axes[1, 1].transAxes)
-        axes[1, 1].set_title('Velocity Distribution')
+        ax.set_xlabel('Joint')
+        ax.set_ylabel('Velocity (degrees/second)')
+        ax.set_title('Movement Speeds by Joint')
+        ax.set_xticks(x)
+        ax.set_xticklabels(joints, rotation=45, ha='right')
+        ax.legend()
+        ax.grid(True, alpha=0.3)
 
         plt.tight_layout()
-        plt.savefig(os.path.join(output_dir, 'movement_speeds.png'), dpi=300, bbox_inches='tight')
-        plt.close()
 
-    def _plot_risk_assessment(self, risk_data: Dict, output_dir: str):
-        """Plot risk assessment results"""
-        if not risk_data:
-            return
+        # Save
+        filename = f"movement_speeds.{format}"
+        filepath = os.path.join(save_path, filename)
+        plt.savefig(filepath, dpi=dpi, bbox_inches='tight')
+        saved_files.append(filepath)
+        logger.info(f"Saved movement speeds plot to {filepath}")
 
-        fig, axes = plt.subplots(1, 3, figsize=(15, 5))
+        if show:
+            plt.show()
+        else:
+            plt.close()
 
-        # RULA Scores
-        if 'rula' in risk_data:
-            rula = risk_data['rula']
-            ax1 = axes[0]
+        return saved_files
 
-            scores = ['Mean', 'Max', 'P95']
-            values = [rula.get('mean_score', 0), rula.get('max_score', 0), rula.get('p95_score', 0)]
+    def plot_risk_assessment(self, results: Dict, save_path: str = './figures',
+                             show: bool = False, dpi: int = 100,
+                             format: str = 'png') -> List[str]:
+        """
+        Create risk assessment summary plot.
 
-            bars = ax1.bar(scores, values, color=['blue', 'orange', 'green'])
-            ax1.set_ylabel('RULA Score (1-7)')
-            ax1.set_title('RULA Score Analysis')
-            ax1.set_ylim([0, 7.5])
+        Args:
+            results: Analysis results dictionary
+            save_path: Directory to save plots
+            show: Whether to display plots
+            dpi: Resolution for saved plots
+            format: Output format
+
+        Returns:
+            List of saved file paths
+        """
+        os.makedirs(save_path, exist_ok=True)
+        saved_files = []
+
+        fig, axes = plt.subplots(2, 2, figsize=(14, 10))
+
+        # RULA scores
+        if 'rula_analysis' in results:
+            rula = results['rula_analysis']
+            scores = rula.get('scores', [])
+            if scores:
+                axes[0, 0].hist(scores, bins=7, range=(1, 8),
+                                color='skyblue', edgecolor='black', alpha=0.7)
+                axes[0, 0].set_xlabel('RULA Score')
+                axes[0, 0].set_ylabel('Frequency')
+                axes[0, 0].set_title(f'RULA Score Distribution\nMean: {rula.get("mean_score", 0):.2f}')
+                axes[0, 0].grid(True, alpha=0.3)
+
+        # REBA scores
+        if 'reba_analysis' in results:
+            reba = results['reba_analysis']
+            scores = reba.get('scores', [])
+            if scores:
+                axes[0, 1].hist(scores, bins=15, range=(1, 16),
+                                color='lightgreen', edgecolor='black', alpha=0.7)
+                axes[0, 1].set_xlabel('REBA Score')
+                axes[0, 1].set_ylabel('Frequency')
+                axes[0, 1].set_title(f'REBA Score Distribution\nMean: {reba.get("mean_score", 0):.2f}')
+                axes[0, 1].grid(True, alpha=0.3)
+
+        # RAMP scores
+        if 'ramp_analysis' in results:
+            ramp = results['ramp_analysis']
+            scores = ramp.get('scores', [])
+            if scores:
+                axes[1, 0].hist(scores, bins=5, range=(1, 6),
+                                color='salmon', edgecolor='black', alpha=0.7)
+                axes[1, 0].set_xlabel('RAMP Score')
+                axes[1, 0].set_ylabel('Frequency')
+                axes[1, 0].set_title(f'RAMP Score Distribution\nMean: {ramp.get("mean_score", 0):.2f}')
+                axes[1, 0].grid(True, alpha=0.3)
+
+        # Overall risk
+        if 'overall_risk_score' in results:
+            risk = results['overall_risk_score']
+            colors = ['green' if risk < 0.2 else 'yellow' if risk < 0.4
+            else 'orange' if risk < 0.6 else 'red']
+
+            axes[1, 1].bar(['Overall Risk'], [risk], color=colors)
+            axes[1, 1].set_ylim([0, 1])
+            axes[1, 1].set_ylabel('Risk Score (0-1)')
+            axes[1, 1].set_title(f'Overall Risk Score: {risk:.3f}')
+            axes[1, 1].grid(True, alpha=0.3, axis='y')
+
+            # Add threshold lines
+            for thresh, color in [(0.2, 'green'), (0.4, 'orange'), (0.6, 'red')]:
+                axes[1, 1].axhline(y=thresh, color=color, linestyle='--', alpha=0.5)
+
+        plt.tight_layout()
+
+        # Save
+        filename = f"risk_assessment.{format}"
+        filepath = os.path.join(save_path, filename)
+        plt.savefig(filepath, dpi=dpi, bbox_inches='tight')
+        saved_files.append(filepath)
+        logger.info(f"Saved risk assessment plot to {filepath}")
+
+        if show:
+            plt.show()
+        else:
+            plt.close()
+
+        return saved_files
+
+    def plot_joint_timeseries(self, angles_df: pd.DataFrame,
+                              joints: Optional[List[str]] = None,
+                              save_path: str = './figures',
+                              show: bool = False, dpi: int = 100,
+                              format: str = 'png') -> List[str]:
+        """
+        Create time series plots for specified joints.
+
+        Args:
+            angles_df: DataFrame with angle time series
+            joints: List of joints to plot (None for all)
+            save_path: Directory to save plots
+            show: Whether to display plots
+            dpi: Resolution for saved plots
+            format: Output format
+
+        Returns:
+            List of saved file paths
+        """
+        os.makedirs(save_path, exist_ok=True)
+        saved_files = []
+
+        if angles_df.empty:
+            logger.warning("Empty angle DataFrame provided")
+            return saved_files
+
+        # Get angle columns
+        angle_cols = [col for col in angles_df.columns if col.endswith('_angle')]
+
+        if joints:
+            angle_cols = [col for col in angle_cols
+                          if any(j in col for j in joints)]
+
+        if not angle_cols:
+            logger.warning("No matching joint columns found")
+            return saved_files
+
+        # Create time array
+        if 'timestamp' in angles_df.columns:
+            time = angles_df['timestamp'].values
+            time_label = 'Time (seconds)'
+        else:
+            time = np.arange(len(angles_df))
+            time_label = 'Frame'
+
+        # Create subplots
+        n_cols = 2
+        n_rows = (len(angle_cols) + n_cols - 1) // n_cols
+
+        fig, axes = plt.subplots(n_rows, n_cols, figsize=(14, 4 * n_rows))
+        axes = axes.flatten() if n_rows * n_cols > 1 else [axes]
+
+        for i, col in enumerate(angle_cols):
+            if i < len(axes):
+                joint_name = col.replace('_angle', '').replace('_', ' ').title()
+                axes[i].plot(time, angles_df[col].values, linewidth=1)
+                axes[i].set_xlabel(time_label)
+                axes[i].set_ylabel('Angle (degrees)')
+                axes[i].set_title(joint_name)
+                axes[i].grid(True, alpha=0.3)
+
+                # Add threshold lines
+                for thresh in [20, 30, 45, 60]:
+                    axes[i].axhline(y=thresh, color='gray', linestyle='--', alpha=0.3)
+
+        # Hide unused subplots
+        for i in range(len(angle_cols), len(axes)):
+            axes[i].set_visible(False)
+
+        plt.tight_layout()
+
+        # Save
+        filename = f"joint_timeseries.{format}"
+        filepath = os.path.join(save_path, filename)
+        plt.savefig(filepath, dpi=dpi, bbox_inches='tight')
+        saved_files.append(filepath)
+        logger.info(f"Saved joint timeseries plot to {filepath}")
+
+        if show:
+            plt.show()
+        else:
+            plt.close()
+
+        return saved_files
+
+    def plot_exposure_heatmap(self, results: Dict, save_path: str = './figures',
+                              show: bool = False, dpi: int = 100,
+                              format: str = 'png') -> List[str]:
+        """
+        Create exposure analysis heatmap.
+
+        Args:
+            results: Analysis results dictionary
+            save_path: Directory to save plots
+            show: Whether to display plots
+            dpi: Resolution for saved plots
+            format: Output format
+
+        Returns:
+            List of saved file paths
+        """
+        os.makedirs(save_path, exist_ok=True)
+        saved_files = []
+
+        if 'exposure_analysis' not in results:
+            logger.warning("No exposure analysis found in results")
+            return saved_files
+
+        exposure = results['exposure_analysis']
+
+        # Prepare data matrix
+        joints = []
+        thresholds = ['>20deg', '>30deg', '>45deg', '>60deg']
+        data = []
+
+        for joint, joint_data in exposure.items():
+            joints.append(joint.replace('_', ' ').title())
+            row = []
+            for thresh in thresholds:
+                if thresh in joint_data:
+                    row.append(joint_data[thresh].get('exposure_index', 0))
+                else:
+                    row.append(0)
+            data.append(row)
+
+        if not data:
+            return saved_files
+
+        # Create heatmap
+        fig, ax = plt.subplots(figsize=(10, max(6, len(joints) * 0.5)))
+
+        im = ax.imshow(data, cmap='YlOrRd', aspect='auto', vmin=0, vmax=1)
+
+        # Add labels
+        ax.set_xticks(np.arange(len(thresholds)))
+        ax.set_yticks(np.arange(len(joints)))
+        ax.set_xticklabels([t.replace('>', '').replace('deg', '°') for t in thresholds])
+        ax.set_yticklabels(joints)
+
+        # Add colorbar
+        plt.colorbar(im, ax=ax, label='Exposure Index')
+
+        # Add text annotations
+        for i in range(len(joints)):
+            for j in range(len(thresholds)):
+                text = ax.text(j, i, f'{data[i][j]:.2f}',
+                               ha="center", va="center",
+                               color="white" if data[i][j] > 0.5 else "black")
+
+        ax.set_xlabel('Threshold')
+        ax.set_ylabel('Joint')
+        ax.set_title('Exposure Analysis Heatmap')
+
+        plt.tight_layout()
+
+        # Save
+        filename = f"exposure_heatmap.{format}"
+        filepath = os.path.join(save_path, filename)
+        plt.savefig(filepath, dpi=dpi, bbox_inches='tight')
+        saved_files.append(filepath)
+        logger.info(f"Saved exposure heatmap to {filepath}")
+
+        if show:
+            plt.show()
+        else:
+            plt.close()
+
+        return saved_files
+
+    def plot_posture_classification(self, results: Dict,
+                                    save_path: str = './figures',
+                                    show: bool = False, dpi: int = 100,
+                                    format: str = 'png') -> List[str]:
+        """
+        Create posture classification pie chart.
+
+        Args:
+            results: Analysis results dictionary
+            save_path: Directory to save plots
+            show: Whether to display plots
+            dpi: Resolution for saved plots
+            format: Output format
+
+        Returns:
+            List of saved file paths
+        """
+        os.makedirs(save_path, exist_ok=True)
+        saved_files = []
+
+        if 'posture_classification' not in results:
+            logger.warning("No posture classification found in results")
+            return saved_files
+
+        posture = results['posture_classification']
+
+        # Prepare data
+        labels = []
+        sizes = []
+        colors_list = []
+
+        for category, data in posture.items():
+            if isinstance(data, dict) and 'percentage' in data:
+                labels.append(category.title())
+                sizes.append(data['percentage'])
+                colors_list.append(self.colors.get(category, 'gray'))
+
+        if not sizes:
+            return saved_files
+
+        # Create pie chart
+        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 6))
+
+        # Pie chart
+        wedges, texts, autotexts = ax1.pie(sizes, labels=labels, colors=colors_list,
+                                           autopct='%1.1f%%', startangle=90)
+        ax1.set_title('Posture Classification Distribution')
+
+        # Bar chart
+        bars = ax2.bar(labels, sizes, color=colors_list)
+        ax2.set_xlabel('Posture Category')
+        ax2.set_ylabel('Percentage of Time (%)')
+        ax2.set_title('Posture Classification by Category')
+        ax2.set_ylim([0, 100])
+
+        # Add value labels on bars
+        for bar, size in zip(bars, sizes):
+            height = bar.get_height()
+            ax2.text(bar.get_x() + bar.get_width() / 2., height,
+                     f'{size:.1f}%', ha='center', va='bottom')
+
+        plt.tight_layout()
+
+        # Save
+        filename = f"posture_classification.{format}"
+        filepath = os.path.join(save_path, filename)
+        plt.savefig(filepath, dpi=dpi, bbox_inches='tight')
+        saved_files.append(filepath)
+        logger.info(f"Saved posture classification plot to {filepath}")
+
+        if show:
+            plt.show()
+        else:
+            plt.close()
+
+        return saved_files
+
+    def create_summary_plots(self, results: Dict, save_path: str = './figures',
+                             show: bool = False, dpi: int = 100,
+                             format: str = 'png') -> List[str]:
+        """
+        Create a comprehensive summary figure with multiple plots.
+
+        Args:
+            results: Analysis results dictionary
+            save_path: Directory to save plots
+            show: Whether to display plots
+            dpi: Resolution for saved plots
+            format: Output format
+
+        Returns:
+            List of saved file paths
+        """
+        os.makedirs(save_path, exist_ok=True)
+        saved_files = []
+
+        # Use constrained_layout instead of tight_layout
+        fig = plt.figure(figsize=(16, 12), constrained_layout=True)
+
+        # Create grid for subplots with constrained_layout
+        gs = fig.add_gridspec(3, 3, hspace=0.3, wspace=0.3)
+
+        # 1. Overall risk gauge (top left)
+        ax1 = fig.add_subplot(gs[0, 0])
+        if 'overall_risk_score' in results:
+            risk = results['overall_risk_score']
+            colors_gauge = ['green', 'yellow', 'orange', 'red']
+            ax1.barh(['Risk'], [risk], color=colors_gauge[min(int(risk * 4), 3)])
+            ax1.set_xlim([0, 1])
+            ax1.set_xlabel('Risk Score')
+            ax1.set_title(f'Overall Risk: {risk:.3f}')
             ax1.grid(True, alpha=0.3)
 
-            # Add value labels
-            for bar, value in zip(bars, values):
-                height = bar.get_height()
-                ax1.text(bar.get_x() + bar.get_width() / 2., height + 0.1,
-                         f'{value:.2f}', ha='center', va='bottom')
+        # 2. RULA distribution (top middle)
+        ax2 = fig.add_subplot(gs[0, 1])
+        if 'rula_analysis' in results:
+            rula = results['rula_analysis']
+            scores = rula.get('scores', [])
+            if scores:
+                ax2.hist(scores, bins=7, range=(1, 8), color='skyblue', edgecolor='black')
+                ax2.set_xlabel('RULA Score')
+                ax2.set_ylabel('Frequency')
+                ax2.set_title(f'RULA (Mean: {rula.get("mean_score", 0):.2f})')
 
-        # REBA Scores and Risk Levels
-        if 'reba' in risk_data:
-            reba = risk_data['reba']
+        # 3. REBA distribution (top right)
+        ax3 = fig.add_subplot(gs[0, 2])
+        if 'reba_analysis' in results:
+            reba = results['reba_analysis']
+            scores = reba.get('scores', [])
+            if scores:
+                ax3.hist(scores, bins=15, range=(1, 16), color='lightgreen', edgecolor='black')
+                ax3.set_xlabel('REBA Score')
+                ax3.set_ylabel('Frequency')
+                ax3.set_title(f'REBA (Mean: {reba.get("mean_score", 0):.2f})')
 
-            # REBA Scores
-            ax2 = axes[1]
-            scores = ['Mean', 'Max', 'P95']
-            values = [reba.get('mean_score', 0), reba.get('max_score', 0), reba.get('p95_score', 0)]
-
-            bars = ax2.bar(scores, values, color=['blue', 'orange', 'green'])
-            ax2.set_ylabel('REBA Score (1-12)')
-            ax2.set_title('REBA Score Analysis')
-            ax2.set_ylim([0, 12.5])
-            ax2.grid(True, alpha=0.3)
-
-            # Add value labels
-            for bar, value in zip(bars, values):
-                height = bar.get_height()
-                ax2.text(bar.get_x() + bar.get_width() / 2., height + 0.1,
-                         f'{value:.2f}', ha='center', va='bottom')
-
-            # REBA Risk Levels
-            ax3 = axes[2]
-            if 'risk_levels' in reba:
-                risk_levels_data = reba['risk_levels']
-                risk_levels = ['Low', 'Medium', 'High', 'Very High']
-                risk_values = []
-                
-                for level_key in ['low', 'medium', 'high', 'very_high']:
-                    level_data = risk_levels_data.get(level_key, 0)
-                    if isinstance(level_data, dict):
-                        risk_values.append(level_data.get('percentage', 0))
-                    else:
-                        risk_values.append(level_data * 100 if level_data < 1 else level_data)
-
-                bars = ax3.bar(risk_levels, risk_values,
-                               color=['green', 'yellow', 'orange', 'red'])
-                ax3.set_ylabel('Percentage of Time (%)')
-                ax3.set_title('REBA Risk Level Distribution')
-                ax3.set_ylim([0, 100])
-                ax3.grid(True, alpha=0.3)
-
-                # Add value labels
-                for bar, value in zip(bars, risk_values):
-                    height = bar.get_height()
-                    ax3.text(bar.get_x() + bar.get_width() / 2., height + 1,
-                             f'{value:.1f}%', ha='center', va='bottom')
-
-        plt.tight_layout()
-        plt.savefig(os.path.join(output_dir, 'risk_assessment.png'), dpi=300, bbox_inches='tight')
-        plt.close()
-
-    def _create_combined_summary(self, analysis_results: Dict, output_dir: str):
-        """Create a comprehensive summary figure"""
-        fig = plt.figure(figsize=(16, 12))
-        fig.suptitle('AutoPostureCV - Complete Posture Analysis Summary\n' +
-                     datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
-                     fontsize=18, fontweight='bold')
-
-        # Create a grid for subplots
-        gs = fig.add_gridspec(4, 4, hspace=0.3, wspace=0.3)
-
-        # 1. Key Statistics (Top left)
-        ax1 = fig.add_subplot(gs[0, 0])
-        ax1.text(0.5, 0.5, 'Posture Analysis\nSummary Statistics',
-                 ha='center', va='center', transform=ax1.transAxes, fontsize=14)
-        ax1.set_title('Key Metrics', fontsize=12, fontweight='bold')
-        ax1.axis('off')
-
-        # 2. Percentile Summary (Top middle)
-        ax2 = fig.add_subplot(gs[0, 1:3])
-        if 'percentiles' in analysis_results:
-            # Simplified percentile display
-            percentiles = analysis_results['percentiles']
-            angle_data = []
-            for angle_name, p_data in percentiles.items():
-                if 'velocity' not in angle_name:
-                    angle_data.append(f"{angle_name.replace('_', ' ').title()}: "
-                                      f"P50={p_data.get('p50', 0):.1f}°, "
-                                      f"P90={p_data.get('p90', 0):.1f}°")
-
-            text_content = "Angle Percentiles:\n" + "\n".join(angle_data[:4])
-            ax2.text(0.05, 0.95, text_content, ha='left', va='top',
-                     transform=ax2.transAxes, fontsize=10,
-                     bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.5))
-        ax2.set_title('Percentile Summary', fontsize=12, fontweight='bold')
-        ax2.axis('off')
-
-        # 3. Time Proportions (Top right)
-        ax3 = fig.add_subplot(gs[0, 3])
-        if 'time_proportions' in analysis_results:
-            time_props = analysis_results['time_proportions']
-            if 'trunk_angle' in time_props:
-                trunk_data = time_props['trunk_angle']
-                text_content = "Trunk Angle Time:\n"
-                for threshold, data in trunk_data.items():
-                    text_content += f"{threshold}: {data['percentage']:.1f}%\n"
-                ax3.text(0.05, 0.95, text_content, ha='left', va='top',
-                         transform=ax3.transAxes, fontsize=9,
-                         bbox=dict(boxstyle='round', facecolor='lightblue', alpha=0.5))
-        ax3.set_title('Time Proportions', fontsize=12, fontweight='bold')
-        ax3.axis('off')
-
-        # 4. Movement Analysis (Middle left)
+        # 4. Posture classification (middle left)
         ax4 = fig.add_subplot(gs[1, 0])
-        if 'movement_characteristics' in analysis_results:
-            move_data = analysis_results['movement_characteristics']
-            text_content = "Movement Speeds:\n"
-            for joint, stats in move_data.items():
-                text_content += f"{joint.title()}:\n"
-                text_content += f"  Mean: {stats.get('mean_speed', 0):.1f}°/s\n"
-                text_content += f"  P90: {stats.get('p90_speed', 0):.1f}°/s\n"
-            ax4.text(0.05, 0.95, text_content, ha='left', va='top',
-                     transform=ax4.transAxes, fontsize=8,
-                     bbox=dict(boxstyle='round', facecolor='lightgreen', alpha=0.5))
-        ax4.set_title('Movement Analysis', fontsize=12, fontweight='bold')
-        ax4.axis('off')
+        if 'posture_classification' in results:
+            posture = results['posture_classification']
+            categories = []
+            percentages = []
+            colors_list = []
+            for cat, data in posture.items():
+                if isinstance(data, dict) and 'percentage' in data:
+                    categories.append(cat.title())
+                    percentages.append(data['percentage'])
+                    colors_list.append(self.colors.get(cat, 'gray'))
+            if categories:
+                ax4.pie(percentages, labels=categories, colors=colors_list,
+                        autopct='%1.1f%%', startangle=90)
+                ax4.set_title('Posture Classification')
 
-        # 5. Risk Assessment (Middle right)
-        ax5 = fig.add_subplot(gs[1, 1:])
-        rula = analysis_results.get('rula_analysis', {})
-        reba = analysis_results.get('reba_analysis', {})
-        
-        text_content = "Ergonomic Risk:\n"
-        
-        if rula:
-            text_content += f"RULA Mean: {rula.get('mean_score', 0):.2f}\n"
-            text_content += f"High Risk Time: {rula.get('time_changes_needed', 0) * 100:.1f}%\n"
-        
-        if reba:
-            text_content += f"\nREBA Mean: {reba.get('mean_score', 0):.2f}\n"
-            risk_dist = reba.get('risk_level_distribution', {})
-            if risk_dist:
-                high_pct = risk_dist.get('high', {}).get('percentage', 0) if isinstance(risk_dist.get('high'), dict) else 0
-                very_high_pct = risk_dist.get('very_high', {}).get('percentage', 0) if isinstance(risk_dist.get('very_high'), dict) else 0
-                text_content += f"High/V.High: {high_pct + very_high_pct:.1f}%"
-        
-        ax5.text(0.05, 0.95, text_content, ha='left', va='top',
-                 transform=ax5.transAxes, fontsize=10,
-                 bbox=dict(boxstyle='round', facecolor='lightcoral', alpha=0.5))
-        ax5.set_title('Risk Assessment', fontsize=12, fontweight='bold')
-        ax5.axis('off')
+        # 5. Top 5 joints by P95 angle (middle middle)
+        ax5 = fig.add_subplot(gs[1, 1])
+        if 'risk_summary' in results:
+            joints_data = []
+            for joint, summary in results['risk_summary'].items():
+                if joint != 'overall' and 'p95_angle' in summary:
+                    joints_data.append((joint.replace('_', ' ').title(),
+                                        summary['p95_angle']))
 
-        # 6. Posture Classification (Bottom left)
-        ax6 = fig.add_subplot(gs[2:, :2])
-        posture_data = analysis_results.get('posture_classification', {})
-        if posture_data:
-            labels = []
-            sizes = []
-            for key, value in posture_data.items():
-                if isinstance(value, dict) and 'percentage' in value:
-                    labels.append(key.title())
-                    sizes.append(value['percentage'])
-            
-            if sizes and sum(sizes) > 0:
-                colors = ['green', 'yellow', 'orange', 'red']
-                wedges, texts, autotexts = ax6.pie(sizes, labels=labels, colors=colors[:len(sizes)],
-                                                   autopct='%1.1f%%', startangle=90)
-                ax6.set_title('Posture Classification', fontsize=12, fontweight='bold')
-                
-                for autotext in autotexts:
-                    autotext.set_color('white')
-                    autotext.set_fontweight('bold')
-            else:
-                ax6.text(0.5, 0.5, 'No posture data', ha='center', va='center', transform=ax6.transAxes)
-                ax6.axis('off')
+            if joints_data:
+                joints_data.sort(key=lambda x: x[1], reverse=True)
+                top_joints = joints_data[:5]
+                joints = [j[0] for j in top_joints]
+                angles = [j[1] for j in top_joints]
+
+                colors_bar = ['red' if a > 60 else 'orange' if a > 45
+                else 'yellow' if a > 20 else 'green' for a in angles]
+
+                y_pos = np.arange(len(joints))
+                ax5.barh(y_pos, angles, color=colors_bar)
+                ax5.set_yticks(y_pos)
+                ax5.set_yticklabels(joints)
+                ax5.set_xlabel('P95 Angle (degrees)')
+                ax5.set_title('Top 5 Joints by P95 Angle')
+                ax5.axvline(x=45, color='red', linestyle='--', alpha=0.5, label='High Risk')
+                ax5.axvline(x=20, color='orange', linestyle='--', alpha=0.5, label='Moderate')
+                ax5.legend()
+
+        # 6. RAMP distribution (middle right)
+        ax6 = fig.add_subplot(gs[1, 2])
+        if 'ramp_analysis' in results:
+            ramp = results['ramp_analysis']
+            if 'time_by_risk_level' in ramp:
+                time_by_risk = ramp['time_by_risk_level']
+                labels = ['Acceptable', 'Low', 'Medium', 'High', 'Very High']
+                values = [time_by_risk.get('acceptable', 0) * 100,
+                          time_by_risk.get('low_risk', 0) * 100,
+                          time_by_risk.get('medium_risk', 0) * 100,
+                          time_by_risk.get('high_risk', 0) * 100,
+                          time_by_risk.get('very_high_risk', 0) * 100]
+
+                colors_ramp = ['green', 'yellow', 'orange', 'red', 'darkred']
+                ax6.bar(labels, values, color=colors_ramp)
+                ax6.set_xlabel('Risk Level')
+                ax6.set_ylabel('Time (%)')
+                ax6.set_title('RAMP Time Distribution')
+                ax6.tick_params(axis='x', rotation=45)
+
+        # 7. Movement speed (bottom left)
+        ax7 = fig.add_subplot(gs[2, 0])
+        if 'movement_analysis' in results:
+            movement = results['movement_analysis']
+            if 'velocity_stats' in movement:
+                joints_vel = []
+                mean_vels = []
+                for joint, stats in list(movement['velocity_stats'].items())[:5]:
+                    joints_vel.append(joint.replace('_', ' ').title())
+                    mean_vels.append(stats.get('mean_velocity', 0))
+
+                if joints_vel:
+                    ax7.bar(joints_vel, mean_vels, color='purple', alpha=0.7)
+                    ax7.set_xlabel('Joint')
+                    ax7.set_ylabel('Mean Velocity (°/s)')
+                    ax7.set_title('Movement Speeds')
+                    ax7.tick_params(axis='x', rotation=45)
+
+        # 8. Recommendations summary (bottom middle)
+        ax8 = fig.add_subplot(gs[2, 1])
+        if 'recommendations' in results:
+            recs = results['recommendations'][:5]
+            y_pos = np.arange(len(recs))
+            ax8.barh(y_pos, [1] * len(recs), color='lightblue')
+            ax8.set_yticks(y_pos)
+            ax8.set_yticklabels([f"{i + 1}" for i in range(len(recs))])
+            ax8.set_xlim([0, 1])
+            ax8.set_xticks([])
+            ax8.set_title('Top Recommendations')
+            for i, rec in enumerate(recs[:5]):
+                ax8.text(0.5, i, rec[:50] + '...', ha='center', va='center',
+                         fontsize=8, wrap=True)
+
+        # 9. Metadata (bottom right)
+        ax9 = fig.add_subplot(gs[2, 2])
+        ax9.axis('off')
+        if 'metadata' in results:
+            meta = results['metadata']
+            text = f"Analysis Summary\n"
+            text += f"Frames: {meta.get('num_frames', 0)}\n"
+            text += f"Duration: {meta.get('duration_seconds', 0):.1f}s\n"
+            text += f"Joints: {len(meta.get('analyzed_joints', []))}\n"
+            if 'rula_enabled' in meta:
+                text += f"RULA: {'Yes' if meta['rula_enabled'] else 'No'}\n"
+            if 'reba_enabled' in meta:
+                text += f"REBA: {'Yes' if meta['reba_enabled'] else 'No'}\n"
+            if 'ramp_enabled' in meta:
+                text += f"RAMP: {'Yes' if meta['ramp_enabled'] else 'No'}\n"
+
+            ax9.text(0.1, 0.9, text, transform=ax9.transAxes,
+                     fontsize=10, verticalalignment='top',
+                     bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.5))
+
+        plt.suptitle('Ergonomic Analysis Summary', fontsize=16, y=0.98)
+
+        # REMOVE OR COMMENT OUT tight_layout
+        # plt.tight_layout()  # <- This line causes the warning
+
+        # Save
+        filename = f"complete_summary.{format}"
+        filepath = os.path.join(save_path, filename)
+        plt.savefig(filepath, dpi=dpi, bbox_inches='tight')
+        saved_files.append(filepath)
+        logger.info(f"Saved complete summary plot to {filepath}")
+
+        if show:
+            plt.show()
         else:
-            ax6.text(0.5, 0.5, 'No posture data', ha='center', va='center', transform=ax6.transAxes)
-            ax6.axis('off')
+            plt.close()
 
-        # 7. Recommendations (Bottom right)
-        ax7 = fig.add_subplot(gs[2:, 2:])
-        recommendations = self._generate_recommendations(analysis_results)
-        ax7.text(0.05, 0.95, "Key Recommendations:\n\n" + recommendations,
-                 ha='left', va='top', transform=ax7.transAxes, fontsize=9,
-                 bbox=dict(boxstyle='round', facecolor='lightgoldenrodyellow', alpha=0.8))
-        ax7.set_title('Recommendations', fontsize=12, fontweight='bold')
-        ax7.axis('off')
+        return saved_files
 
-        plt.tight_layout()
-        plt.savefig(os.path.join(output_dir, 'complete_summary.png'),
-                    dpi=300, bbox_inches='tight')
-        plt.close()
-
-    def _generate_recommendations(self, analysis_results: Dict) -> str:
-        """Generate ergonomic recommendations based on analysis"""
-        recommendations = []
-
-        # Check time proportions
-        if 'time_proportions' in analysis_results:
-            time_props = analysis_results['time_proportions']
-
-            # Trunk flexion recommendations
-            if 'trunk_flexion' in time_props:
-                trunk_data = time_props['trunk_flexion']
-                if '>20deg' in trunk_data and trunk_data['>20deg']['percentage'] > 30:
-                    recommendations.append("• Reduce time in forward-bent postures")
-                if '>45deg' in trunk_data and trunk_data['>45deg']['percentage'] > 10:
-                    recommendations.append("• Implement ergonomic aids for deep bending tasks")
-
-            # Neck angle recommendations
-            if 'neck_angle' in time_props:
-                neck_data = time_props['neck_angle']
-                if '>20deg' in neck_data and neck_data['>20deg']['percentage'] > 40:
-                    recommendations.append("• Adjust work height to reduce neck strain")
-
-        # Check movement speeds
-        if 'movement_characteristics' in analysis_results:
-            move_data = analysis_results['movement_characteristics']
-            for joint, stats in move_data.items():
-                if stats.get('p90_speed', 0) > 30:
-                    recommendations.append(f"• Reduce rapid {joint} movements")
-
-        # Check risk scores
-        if 'risk_assessment' in analysis_results:
-            risk_data = analysis_results['risk_assessment']
-
-            if 'rula' in risk_data:
-                rula = risk_data['rula']
-                if rula.get('mean_score', 0) > 4:
-                    recommendations.append("• Redesign tasks to reduce RULA scores")
-                if rula.get('time_high_risk', 0) > 0.2:
-                    recommendations.append("• Schedule breaks during high-risk tasks")
-
-        if not recommendations:
-            recommendations = ["• Posture analysis indicates acceptable working postures",
-                               "• Continue current practices with regular monitoring"]
-
-        return "\n".join(recommendations)
-
+    # new addition
     def create_annotated_video(self, video_path: str, angles_df: pd.DataFrame,
                                output_path: str, fps: int = 30):
-        """Create annotated video with pose overlay and angle information"""
-        import mediapipe as mp
-        
-        # Initialize MediaPipe for drawing
+        """
+        Create annotated video with pose overlay and angle information.
+
+        Args:
+            video_path: Path to original video
+            angles_df: DataFrame with angle data
+            output_path: Path for output video
+            fps: Frames per second for output video
+        """
         try:
-            mp_pose = mp.solutions.pose
-            mp_drawing = mp.solutions.drawing_utils
-            mp_drawing_styles = mp.solutions.drawing_styles
-        except AttributeError:
-            from mediapipe.python.solutions import pose as mp_pose
-            from mediapipe.python.solutions import drawing_utils as mp_drawing
-            from mediapipe.python.solutions import drawing_styles as mp_drawing_styles
-        
-        pose = mp_pose.Pose(
-            static_image_mode=False,
-            model_complexity=1,
-            min_detection_confidence=0.5,
-            min_tracking_confidence=0.5
-        )
-        
-        cap = cv2.VideoCapture(video_path)
-        fourcc = cv2.VideoWriter_fourcc(*'mp4v')
-        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-        out = cv2.VideoWriter(output_path, fourcc, fps, (width, height))
+            # import cv2
 
-        frame_idx = 0
-        while cap.isOpened():
-            ret, frame = cap.read()
-            if not ret:
-                break
+            logger.info(f"Creating annotated video: {output_path}")
 
-            # Process frame for pose detection
-            frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            results = pose.process(frame_rgb)
-            
-            # Draw pose landmarks on frame
-            if results.pose_landmarks:
-                mp_drawing.draw_landmarks(
-                    frame,
-                    results.pose_landmarks,
-                    mp_pose.POSE_CONNECTIONS,
-                    landmark_drawing_spec=mp_drawing_styles.get_default_pose_landmarks_style()
-                )
+            # Open video
+            cap = cv2.VideoCapture(video_path)
+            if not cap.isOpened():
+                logger.error(f"Could not open video: {video_path}")
+                return
 
-            # Get angle data for this frame
-            if frame_idx < len(angles_df):
-                row = angles_df.iloc[frame_idx]
+            # Get video properties
+            width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+            height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+            original_fps = cap.get(cv2.CAP_PROP_FPS)
 
-                # Create semi-transparent overlay for text
-                overlay = frame.copy()
-                cv2.rectangle(overlay, (10, 10), (350, 150), (0, 0, 0), -1)
-                cv2.addWeighted(overlay, 0.6, frame, 0.4, 0, frame)
+            # Create video writer
+            fourcc = cv2.VideoWriter_fourcc(*'mp4v')
+            out = cv2.VideoWriter(output_path, fourcc, min(fps, original_fps), (width, height))
 
-                # Display key angles with color coding
-                y_offset = 35
-                font = cv2.FONT_HERSHEY_SIMPLEX
-                font_scale = 0.7
-                thickness = 2
+            frame_idx = 0
+            total_frames = min(len(angles_df), int(cap.get(cv2.CAP_PROP_FRAME_COUNT)))
 
-                # Helper function to get color based on angle
-                def get_color(angle, thresholds):
-                    if angle < thresholds[0]:
-                        return (0, 255, 0)  # Green - Safe
-                    elif angle < thresholds[1]:
-                        return (0, 255, 255)  # Yellow - Caution
-                    elif angle < thresholds[2]:
-                        return (0, 165, 255)  # Orange - Warning
-                    else:
-                        return (0, 0, 255)  # Red - Danger
+            while cap.isOpened() and frame_idx < total_frames:
+                ret, frame = cap.read()
+                if not ret:
+                    break
 
-                # Trunk angle
-                if 'trunk_flexion' in angles_df.columns:
-                    trunk_angle = row['trunk_flexion']
-                    color = get_color(trunk_angle, [20, 45, 60])
-                    text = f"Trunk: {trunk_angle:.1f}\u00b0"
-                    cv2.putText(frame, text, (20, y_offset), font, font_scale, color, thickness)
-                    y_offset += 35
+                # Add annotations
+                if frame_idx < len(angles_df):
+                    # Get angles for this frame
+                    frame_angles = {}
+                    for col in angles_df.columns:
+                        if col.endswith('_angle'):
+                            joint = col.replace('_angle', '')
+                            if pd.notna(angles_df.iloc[frame_idx][col]):
+                                frame_angles[joint] = angles_df.iloc[frame_idx][col]
 
-                # Neck angle
-                if 'neck_angle' in angles_df.columns:
-                    neck_angle = row['neck_angle']
-                    color = get_color(neck_angle, [15, 30, 45])
-                    text = f"Neck: {neck_angle:.1f}\u00b0"
-                    cv2.putText(frame, text, (20, y_offset), font, font_scale, color, thickness)
-                    y_offset += 35
+                    # Draw overlay
+                    frame = self._draw_angle_overlay(frame, frame_angles, frame_idx)
 
-                # Arms angle
-                if 'upper_arms_angle' in angles_df.columns:
-                    arm_angle = row['upper_arms_angle']
-                    color = get_color(arm_angle, [20, 45, 90])
-                    text = f"Arms: {arm_angle:.1f}\u00b0"
-                    cv2.putText(frame, text, (20, y_offset), font, font_scale, color, thickness)
-                    y_offset += 35
+                out.write(frame)
+                frame_idx += 1
 
-                # Add legend
-                legend_y = height - 80
-                cv2.rectangle(frame, (10, legend_y - 10), (200, height - 10), (0, 0, 0), -1)
-                cv2.putText(frame, "Risk Level:", (20, legend_y), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
-                cv2.putText(frame, "Safe", (20, legend_y + 20), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 255, 0), 1)
-                cv2.putText(frame, "Caution", (80, legend_y + 20), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 255, 255), 1)
-                cv2.putText(frame, "Danger", (150, legend_y + 20), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 0, 255), 1)
+                if frame_idx % 100 == 0:
+                    logger.debug(f"Processed {frame_idx}/{total_frames} frames for annotation")
 
-            out.write(frame)
-            frame_idx += 1
+            cap.release()
+            out.release()
+            cv2.destroyAllWindows()
 
-        cap.release()
-        out.release()
-        pose.close()
-        logger.info(f"Annotated video with pose landmarks saved to {output_path}")
+            logger.info(f"Annotated video saved to {output_path}")
+
+        except ImportError:
+            logger.error("OpenCV (cv2) not installed. Cannot create annotated video.")
+        except Exception as e:
+            logger.error(f"Failed to create annotated video: {e}")
+
+    def _draw_angle_overlay(self, frame: np.ndarray, angles: Dict[str, float],
+                            frame_idx: int) -> np.ndarray:
+        """
+        Draw angle overlay on frame.
+
+        Args:
+            frame: Video frame
+            angles: Dictionary of joint angles
+            frame_idx: Current frame index
+
+        Returns:
+            Annotated frame
+        """
+        # import cv2
+
+        # Create semi-transparent overlay
+        overlay = frame.copy()
+        height, width = frame.shape[:2]
+
+        # Draw background panel
+        cv2.rectangle(overlay, (10, 10), (300, 200), (0, 0, 0), -1)
+
+        # Add frame number
+        cv2.putText(overlay, f"Frame: {frame_idx}", (20, 35),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
+
+        # Add key angles
+        y_pos = 65
+        key_joints = ['neck', 'trunk', 'left_elbow', 'right_elbow',
+                      'left_knee', 'right_knee']
+
+        for joint in key_joints:
+            if joint in angles:
+                angle = angles[joint]
+
+                # Color code based on angle
+                if angle < 20:
+                    color = (0, 255, 0)  # Green
+                elif angle < 45:
+                    color = (0, 255, 255)  # Yellow
+                elif angle < 60:
+                    color = (0, 165, 255)  # Orange
+                else:
+                    color = (0, 0, 255)  # Red
+
+                cv2.putText(overlay, f"{joint.replace('_', ' ').title()}: {angle:.1f}°",
+                            (20, y_pos), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 2)
+                y_pos += 25
+
+        # Blend overlay
+        cv2.addWeighted(overlay, 0.7, frame, 0.3, 0, frame)
+
+        return frame

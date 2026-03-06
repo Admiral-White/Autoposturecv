@@ -1,37 +1,447 @@
+# AutoPostureCV - Master Configuration File
+# Version: 1.0.0
+# Last Updated: 2025-02-16
+
 # System Configuration
 system:
-  fps: 30
-  resolution: [1920, 1080]
-  num_cameras: 3
-  sync_method: audio_clap
+  fps: 30                          # Frames per second for video processing
+  resolution: [1920, 1080]          # Target resolution [width, height]
+  num_cameras: 3                    # Number of cameras for multi-view
+  sync_method: audio_clap           # Synchronization method: audio_clap, timestamp, manual
+  processing_threads: 4              # Number of parallel processing threads
+  memory_limit_mb: 4096              # Memory limit for processing
 
 # Pose Estimation
 pose_estimation:
-  primary_model: mediapipe
-  fallback_model: mmpose
-  min_detection_confidence: 0.7
-  min_tracking_confidence: 0.5
-  model_complexity: 2
-  smooth_landmarks: true
+  primary_model: mediapipe           # Primary pose estimation model
+  fallback_model: mmpose             # Fallback model if primary fails
+  min_detection_confidence: 0.7      # Minimum confidence for detection (0-1)
+  min_tracking_confidence: 0.5        # Minimum confidence for tracking (0-1)
+  model_complexity: 2                 # Model complexity: 0=lite, 1=full, 2=heavy
+  smooth_landmarks: true              # Apply temporal smoothing to landmarks
+  static_image_mode: false            # Process as static images (vs video)
+  enable_segmentation: false          # Enable person segmentation
+  smooth_segmentation: true            # Smooth segmentation mask
 
 # Biomechanics
 biomechanics:
-  joints_of_interest: [neck, trunk, upper_arms, shoulders, elbows, wrists, hips, knees, ankles]
-  calculate_velocity: true
-  smoothing_window: 5
-  filter_type: savgol
+  # Joints to analyze (all 9 specified joints)
+  joints_of_interest:
+    - neck
+    - trunk
+    - upper_arms
+    - shoulders
+    - elbows
+    - wrists
+    - hips
+    - knees
+    - ankles
 
-# Analysis
+  # Bilateral joints (will analyze left and right separately)
+  bilateral_joints:
+    - shoulders
+    - elbows
+    - wrists
+    - hips
+    - knees
+    - ankles
+
+  calculate_velocity: true            # Calculate angular velocities
+  smoothing_window: 5                  # Frames for temporal smoothing
+  filter_type: savgol                  # Filter type: savgol, moving_average, none
+  min_visibility: 0.5                   # Minimum landmark visibility threshold
+  use_3d_angles: true                   # Use 3D angles when available
+
+# Analysis Settings
 analysis:
-  percentile_levels: [50, 90, 95]
+  # Percentile levels for statistical analysis
+  percentile_levels: [50, 75, 90, 95]
+
+  # Angle thresholds for exposure analysis (degrees)
   angle_thresholds: [20, 30, 45, 60]
-  velocity_thresholds: [10, 20, 30]  # degrees/second
+
+  # Velocity thresholds for movement analysis (degrees/second)
+  velocity_thresholds: [10, 20, 30, 45]
+
+  # Enable/disable specific assessment methods
   rula_enabled: true
   reba_enabled: true
+  ramp_enabled: true
 
-# Output
+  # Static posture detection
+  static_posture:
+    velocity_threshold: 5.0            # Max velocity for static posture (deg/s)
+    min_duration: 2.0                   # Minimum duration for static period (seconds)
+
+  # Movement frequency analysis
+  frequency_analysis:
+    window_seconds: 30                   # Window for frequency calculation
+    min_movement_amplitude: 5.0           # Minimum angle change to count as movement (deg)
+
+# Ergonomic Thresholds
+thresholds:
+  # Angle thresholds for all joints (degrees)
+  angle:
+    neck:
+      neutral: [0, 15]
+      moderate: [15, 30]
+      high: [30, 45]
+      extreme: [45, 180]
+
+    trunk:
+      neutral: [0, 20]
+      moderate: [20, 45]
+      high: [45, 60]
+      extreme: [60, 180]
+
+    upper_arms:
+      neutral: [0, 20]
+      moderate: [20, 45]
+      high: [45, 90]
+      extreme: [90, 180]
+
+    shoulders:
+      abduction:
+        neutral: [0, 20]
+        moderate: [20, 45]
+        high: [45, 90]
+        extreme: [90, 180]
+      flexion:
+        neutral: [0, 30]
+        moderate: [30, 60]
+        high: [60, 90]
+        extreme: [90, 180]
+
+    elbows:
+      neutral: [0, 60]          # Highly flexed
+      moderate: [60, 100]        # Ideal range
+      high: [100, 150]           # Extended
+      extreme: [150, 180]        # Fully extended
+
+    wrists:
+      flexion:
+        neutral: [-15, 15]       # Neutral within 15° flexion/extension
+        moderate: [15, 45]        # Moderate flexion
+        high: [45, 75]            # High flexion
+        extreme: [75, 180]        # Extreme flexion
+      extension:
+        neutral: [-15, 15]        # Neutral
+        moderate: [-45, -15]      # Moderate extension
+        high: [-75, -45]          # High extension
+        extreme: [-180, -75]      # Extreme extension
+
+    hips:
+      flexion:
+        neutral: [0, 30]
+        moderate: [30, 60]
+        high: [60, 90]
+        extreme: [90, 180]
+
+    knees:
+      flexion:
+        neutral: [0, 10]          # Near full extension
+        moderate: [10, 30]         # Slight flexion
+        high: [30, 60]             # Moderate flexion
+        extreme: [60, 180]         # Deep flexion
+
+    ankles:
+      dorsiflexion:
+        neutral: [-10, 10]         # Neutral
+        moderate: [-20, -10]       # Mild dorsiflexion
+        high: [-30, -20]           # Moderate dorsiflexion
+        extreme: [-180, -30]       # Extreme dorsiflexion
+      plantarflexion:
+        neutral: [-10, 10]         # Neutral
+        moderate: [10, 20]          # Mild plantarflexion
+        high: [20, 30]              # Moderate plantarflexion
+        extreme: [30, 180]          # Extreme plantarflexion
+
+  # Velocity thresholds (degrees/second)
+  velocity:
+    neck:
+      slow: [0, 15]
+      moderate: [15, 30]
+      fast: [30, 999]
+
+    trunk:
+      slow: [0, 20]
+      moderate: [20, 40]
+      fast: [40, 999]
+
+    upper_arms:
+      slow: [0, 30]
+      moderate: [30, 60]
+      fast: [60, 999]
+
+    shoulders:
+      slow: [0, 30]
+      moderate: [30, 60]
+      fast: [60, 999]
+
+    elbows:
+      slow: [0, 45]
+      moderate: [45, 90]
+      fast: [90, 999]
+
+    wrists:
+      slow: [0, 60]
+      moderate: [60, 120]
+      fast: [120, 999]
+
+    hips:
+      slow: [0, 20]
+      moderate: [20, 40]
+      fast: [40, 999]
+
+    knees:
+      slow: [0, 30]
+      moderate: [30, 60]
+      fast: [60, 999]
+
+    ankles:
+      slow: [0, 45]
+      moderate: [45, 90]
+      fast: [90, 999]
+
+  # Time proportion thresholds (% of time)
+  time_proportions:
+    warning: 20           # Warning level
+    caution: 30           # Caution level
+    high_risk: 45         # High risk level
+    extreme: 60           # Extreme risk level
+    min_duration: 2.0     # Minimum duration for analysis (seconds)
+
+  # Load/Force scores
+  load:
+    rula:
+      - name: "No load or intermittent < 2kg"
+        score: 0
+      - name: "2-10 kg intermittent"
+        score: 1
+      - name: "2-10 kg static or repetitive"
+        score: 2
+      - name: ">10 kg static or repetitive"
+        score: 3
+
+    reba:
+      - name: "< 5 kg"
+        score: 0
+      - name: "5-10 kg"
+        score: 1
+      - name: "> 10 kg"
+        score: 2
+      - name: "Shock or rapid force"
+        score: 3
+
+  # Coupling scores (REBA)
+  coupling:
+    good:
+      description: "Good handle, comfortable grip"
+      score: 0
+    fair:
+      description: "Acceptable but not ideal"
+      score: 1
+    poor:
+      description: "Handhold acceptable but not ideal"
+      score: 2
+    unacceptable:
+      description: "Awkward, unsafe grip"
+      score: 3
+
+  # Activity scores (REBA)
+  activity:
+    - name: "Static posture > 1 minute"
+      score: 1
+    - name: "Repeated small range actions (>4/min)"
+      score: 1
+    - name: "Action causes rapid large range changes"
+      score: 1
+
+# RULA-specific settings
+rula:
+  muscle_use:
+    - name: "Mostly static posture (>1 minute)"
+      score: 1
+    - name: "Action repeated >4 times/min"
+      score: 1
+
+  force_load:
+    - name: "< 2 kg intermittent"
+      score: 0
+    - name: "2-10 kg intermittent"
+      score: 1
+    - name: "2-10 kg static/repetitive"
+      score: 2
+    - name: "> 10 kg static/repetitive"
+      score: 3
+
+# REBA-specific settings
+reba:
+  enable_coupling: true
+  enable_activity: true
+  leg_postures:
+    - name: "Bilateral weight bearing"
+      score: 1
+    - name: "Unilateral weight bearing"
+      score: 2
+    - name: "Kneeling"
+      score: 3
+    - name: "Squatting"
+      score: 4
+
+# RAMP-specific settings
+ramp:
+  enable_duration_modifier: true
+  enable_frequency_modifier: true
+  risk_colors:
+    level_1: "green"
+    level_2: "yellow"
+    level_3: "orange"
+    level_4: "red"
+    level_5: "darkred"
+
+# Visualization Settings
+visualization:
+  # Plot styles
+  style: "seaborn-v0_8-darkgrid"
+  figure_size: [12, 8]
+  dpi: 100
+
+  # Color schemes
+  colors:
+    neutral: "green"
+    moderate: "yellow"
+    high: "orange"
+    extreme: "red"
+    very_high: "darkred"
+
+  # Threshold lines
+  show_thresholds: true
+  threshold_colors:
+    p50: "blue"
+    p90: "orange"
+    p95: "red"
+
+  # Plot types to generate
+  plots:
+    - percentile_analysis
+    - time_proportions
+    - movement_speeds
+    - risk_assessment
+    - joint_timeseries
+    - exposure_heatmap
+    - posture_classification
+    - combined_summary
+
+  # Video overlay
+  video_overlay:
+    show_skeleton: true
+    show_angles: true
+    show_risk_level: true
+    overlay_opacity: 0.7
+    font_size: 12
+
+# Output Settings
 output:
-  formats: [csv, json, pdf, mp4]
+  # Output formats
+  formats: [csv, json, pdf, mp4, html]
+
+  # Video encoding
   video_codec: h264
+  video_bitrate: 2000000
+
+  # Report settings
   generate_summary: true
   generate_plots: true
+  generate_recommendations: true
+
+  # File naming
+  file_prefix: "autoposture_"        # Prefix for output files
+  include_timestamp: true             # Add timestamp to filenames
+  timestamp_format: "%Y%m%d_%H%M%S"   # Timestamp format
+
+  # Export options
+  export_raw_data: true
+  export_processed_data: true
+  compress_output: false
+
+# Report Settings
+report:
+  # PDF report settings
+  pdf:
+    title: "AutoPostureCV Ergonomic Assessment Report"
+    author: "AutoPostureCV System"
+    subject: "Automated Posture Analysis"
+    keywords: ["ergonomics", "posture", "RULA", "REBA", "RAMP"]
+    page_size: "A4"
+    font_family: "Helvetica"
+    include_cover_page: true
+    include_table_of_contents: true
+    include_appendices: true
+
+  # HTML report settings
+  html:
+    template: "default"
+    interactive_plots: true
+    include_download_links: true
+
+  # Sections to include
+  sections:
+    - executive_summary
+    - methodology
+    - results_by_joint
+    - rula_analysis
+    - reba_analysis
+    - ramp_analysis
+    - exposure_analysis
+    - movement_analysis
+    - recommendations
+    - appendices
+
+# Logging Settings
+logging:
+  level: "INFO"                      # DEBUG, INFO, WARNING, ERROR
+  format: "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+  file: "autoposture.log"
+  max_size_mb: 10
+  backup_count: 5
+  console_output: true
+
+# Performance Settings
+performance:
+  batch_size: 32                      # Frames per batch
+  use_gpu: true                        # Use GPU if available
+  gpu_memory_fraction: 0.7              # GPU memory limit (0-1)
+  cache_landmarks: true                  # Cache landmark data
+  parallel_processing: true               # Enable parallel processing
+  skip_frames: 0                         # Skip frames for faster processing (0 = process all)
+
+# Validation Settings
+validation:
+  min_frames: 30                         # Minimum frames for analysis
+  min_joint_visibility: 0.3                # Minimum joint visibility
+  max_angle_change: 180                    # Maximum plausible angle change per frame
+  outlier_removal: true                     # Remove statistical outliers
+  outlier_std_threshold: 3.0                 # Standard deviation threshold for outliers
+
+# New addition
+# Video Preprocessing Settings
+preprocessing:
+  denoise: true
+  denoise_strength: 10
+  enhance_contrast: false
+  normalize_illumination: false
+  stabilize: false
+  frame_extraction:
+    method: uniform  # uniform, interval, keyframes
+    quality: 95  # JPEG quality (0-100)
+    default_interval: 30  # extract every 30th frame
+
+# Camera Calibration Settings
+calibration:
+  chessboard_size: [9, 6]
+  square_size: 25  # mm
+  calibration_flags: 0
+  min_images_required: 10
+  use_gpu_calibration: false
+  save_visualizations: true

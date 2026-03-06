@@ -1,508 +1,615 @@
+"""
+Biomechanical analysis module for AutoPostureCV.
+Calculates joint angles, velocities, and movement characteristics from pose data.
+"""
+
 import numpy as np
 import pandas as pd
-from typing import Dict, List, Tuple, Optional
-from scipy import signal, interpolate
+from typing import Dict, List, Tuple, Optional, Union
+import logging
+from scipy import signal
 from scipy.spatial.transform import Rotation
-from scipy.spatial.distance import euclidean
-from .utils import setup_logging, angular_velocity, calculate_percentiles, time_proportion
-from .constants import JOINT_INDICES, JOINT_PAIRS
-import warnings
-
-warnings.filterwarnings('ignore')
+from .constants import (
+    JOINT_INDICES, JOINT_PAIRS, THREE_POINT_JOINTS,
+    TWO_POINT_JOINTS, REFERENCE_VECTORS
+)
+from .utils import setup_logging
 
 logger = setup_logging()
 
 
-class JointAngleCalculator:
-    """Calculate joint angles from 3D landmarks"""
+class BiomechanicsCalculator:
+    """
+    Calculates biomechanical metrics from pose landmarks.
+
+    This class handles:
+    - Joint angle calculations (2-point and 3-point angles)
+    - Angular velocity computation
+    - Movement smoothness analysis
+    - Posture classification
+    """
 
     def __init__(self, config: Dict):
+        """
+        Initialize the biomechanics calculator.
+
+        Args:
+            config: Configuration dictionary containing:
+                - smoothing_window: int (default: 5)
+                - filter_type: str (default: 'savgol')
+                - calculate_velocity: bool (default: True)
+                - fps: int (default: 30)
+        """
         self.config = config
         self.smoothing_window = config.get('smoothing_window', 5)
-
-    def calculate_all_angles(self, landmarks_3d: Dict, frame_idx: int) -> Dict:
-        """Calculate all biomechanically relevant angles"""
-        angles = {
-            'frame_idx': frame_idx,
-            'timestamp': frame_idx / self.config.get('fps', 30)
-        }
-
-        # Calculate center points
-        centers = self.calculate_centers(landmarks_3d)
-
-        # Neck angles
-        angles.update(self.calculate_neck_angles(landmarks_3d, centers))
-
-        # Trunk angles
-        angles.update(self.calculate_trunk_angles(centers))
-
-        # Upper arm angles
-        angles.update(self.calculate_arm_angles(landmarks_3d, centers))
-
-        # Shoulder angles
-        angles.update(self.calculate_shoulder_angles(landmarks_3d, centers))
-
-        # Leg angles
-        angles.update(self.calculate_leg_angles(landmarks_3d))
-
-        return angles
-
-    def calculate_centers(self, landmarks_3d: Dict) -> Dict[str, np.ndarray]:
-        """Calculate center points for body segments"""
-        centers = {}
-
-        # Shoulder center
-        left_shoulder = self.get_landmark_3d(landmarks_3d, 'left_shoulder')
-        right_shoulder = self.get_landmark_3d(landmarks_3d, 'right_shoulder')
-        if left_shoulder is not None and right_shoulder is not None:
-            centers['shoulder_center'] = (left_shoulder + right_shoulder) / 2
-
-        # Hip center
-        left_hip = self.get_landmark_3d(landmarks_3d, 'left_hip')
-        right_hip = self.get_landmark_3d(landmarks_3d, 'right_hip')
-        if left_hip is not None and right_hip is not None:
-            centers['hip_center'] = (left_hip + right_hip) / 2
-
-        # Neck base (between shoulders)
-        centers['neck_base'] = centers.get('shoulder_center', np.zeros(3))
-
-        return centers
-
-    def calculate_neck_angles(self, landmarks_3d: Dict, centers: Dict) -> Dict:
-        """Calculate neck flexion, extension, and lateral bending"""
-        angles = {}
-
-        nose = self.get_landmark_3d(landmarks_3d, 'nose')
-        shoulder_center = centers.get('shoulder_center')
-
-        if nose is not None and shoulder_center is not None:
-            # Neck vector
-            neck_vector = nose - shoulder_center
-
-            # Calculate angles relative to vertical
-            angles['neck_flexion'] = self.angle_with_vertical(neck_vector, plane='sagittal')
-            angles['neck_lateral'] = self.angle_with_vertical(neck_vector, plane='frontal')
-            angles['neck_angle'] = self.angle_with_vertical(neck_vector, plane='3d')
-
-            # Calculate neck rotation (simplified)
-            left_ear = self.get_landmark_3d(landmarks_3d, 'left_ear')
-            right_ear = self.get_landmark_3d(landmarks_3d, 'right_ear')
-
-            if left_ear is not None and right_ear is not None:
-                ear_vector = right_ear - left_ear
-                angles['neck_rotation'] = self.angle_with_horizontal(ear_vector, reference_axis='x')
-
-        return angles
-
-    def calculate_trunk_angles(self, centers: Dict) -> Dict:
-        """Calculate trunk angles in sagittal, frontal, and transverse planes"""
-        angles = {}
-
-        shoulder_center = centers.get('shoulder_center')
-        hip_center = centers.get('hip_center')
-
-        if shoulder_center is not None and hip_center is not None:
-            # Trunk vector
-            trunk_vector = shoulder_center - hip_center
-
-            # Calculate angles
-            angles['trunk_flexion'] = self.angle_with_vertical(trunk_vector, plane='sagittal')
-            angles['trunk_lateral'] = self.angle_with_vertical(trunk_vector, plane='frontal')
-            angles['trunk_rotation'] = self.angle_with_horizontal(trunk_vector, reference_axis='z')
-            angles['trunk_angle'] = self.angle_with_vertical(trunk_vector, plane='3d')
-
-        return angles
-
-    def calculate_arm_angles(self, landmarks_3d: Dict, centers: Dict) -> Dict:
-        """Calculate upper arm angles relative to trunk"""
-        angles = {}
-
-        shoulder_center = centers.get('shoulder_center')
-
-        # Left arm
-        left_shoulder = self.get_landmark_3d(landmarks_3d, 'left_shoulder')
-        left_elbow = self.get_landmark_3d(landmarks_3d, 'left_elbow')
-
-        if left_shoulder is not None and left_elbow is not None and shoulder_center is not None:
-            left_arm_vector = left_elbow - left_shoulder
-            trunk_vector = shoulder_center - centers.get('hip_center', np.zeros(3))
-
-            angles['left_arm_flexion'] = self.angle_between_planes(
-                left_arm_vector, trunk_vector, reference_plane='sagittal'
-            )
-            angles['left_arm_abduction'] = self.angle_between_planes(
-                left_arm_vector, trunk_vector, reference_plane='frontal'
-            )
-            angles['left_arm_angle'] = self.angle_between_vectors(left_arm_vector, trunk_vector)
-
-        # Right arm
-        right_shoulder = self.get_landmark_3d(landmarks_3d, 'right_shoulder')
-        right_elbow = self.get_landmark_3d(landmarks_3d, 'right_elbow')
-
-        if right_shoulder is not None and right_elbow is not None and shoulder_center is not None:
-            right_arm_vector = right_elbow - right_shoulder
-            trunk_vector = shoulder_center - centers.get('hip_center', np.zeros(3))
-
-            angles['right_arm_flexion'] = self.angle_between_planes(
-                right_arm_vector, trunk_vector, reference_plane='sagittal'
-            )
-            angles['right_arm_abduction'] = self.angle_between_planes(
-                right_arm_vector, trunk_vector, reference_plane='frontal'
-            )
-            angles['right_arm_angle'] = self.angle_between_vectors(right_arm_vector, trunk_vector)
-
-        # Combined upper arms angle (worst case)
-        angles['upper_arms_angle'] = max(
-            angles.get('left_arm_angle', 0),
-            angles.get('right_arm_angle', 0)
-        )
-
-        return angles
-
-    def calculate_shoulder_angles(self, landmarks_3d: Dict, centers: Dict) -> Dict:
-        """Calculate shoulder elevation and protraction"""
-        angles = {}
-
-        # Shoulder elevation (vertical displacement)
-        left_shoulder = self.get_landmark_3d(landmarks_3d, 'left_shoulder')
-        right_shoulder = self.get_landmark_3d(landmarks_3d, 'right_shoulder')
-        hip_center = centers.get('hip_center')
-
-        if left_shoulder is not None and hip_center is not None:
-            left_shoulder_height = left_shoulder[2] - hip_center[2]
-            angles['left_shoulder_elevation'] = left_shoulder_height
-
-        if right_shoulder is not None and hip_center is not None:
-            right_shoulder_height = right_shoulder[2] - hip_center[2]
-            angles['right_shoulder_elevation'] = right_shoulder_height
-
-        return angles
-
-    def calculate_leg_angles(self, landmarks_3d: Dict) -> Dict:
-        """Calculate leg angles for posture stability"""
-        angles = {}
-
-        # Knee angles
-        left_hip = self.get_landmark_3d(landmarks_3d, 'left_hip')
-        left_knee = self.get_landmark_3d(landmarks_3d, 'left_knee')
-        left_ankle = self.get_landmark_3d(landmarks_3d, 'left_ankle')
-
-        if left_hip is not None and left_knee is not None and left_ankle is not None:
-            thigh_vector = left_knee - left_hip
-            shank_vector = left_ankle - left_knee
-            angles['left_knee_angle'] = self.angle_between_vectors(thigh_vector, shank_vector)
-
-        right_hip = self.get_landmark_3d(landmarks_3d, 'right_hip')
-        right_knee = self.get_landmark_3d(landmarks_3d, 'right_knee')
-        right_ankle = self.get_landmark_3d(landmarks_3d, 'right_ankle')
-
-        if right_hip is not None and right_knee is not None and right_ankle is not None:
-            thigh_vector = right_knee - right_hip
-            shank_vector = right_ankle - right_knee
-            angles['right_knee_angle'] = self.angle_between_vectors(thigh_vector, shank_vector)
-
-        return angles
-
-    def angle_with_vertical(self, vector: np.ndarray, plane: str = '3d') -> float:
-        """Calculate angle between vector and vertical axis"""
-        vertical = np.array([0, 0, 1])
-
-        if plane == 'sagittal':
-            # Project to XZ plane (forward/backward)
-            v_proj = np.array([vector[0], 0, vector[2]])
-        elif plane == 'frontal':
-            # Project to YZ plane (side bending)
-            v_proj = np.array([0, vector[1], vector[2]])
-        else:
-            # Full 3D vector
-            v_proj = vector
-
-        if np.linalg.norm(v_proj) < 1e-10 or np.linalg.norm(vertical) < 1e-10:
-            return 0.0
-
-        dot_product = np.dot(v_proj, vertical)
-        magnitudes = np.linalg.norm(v_proj) * np.linalg.norm(vertical)
-        angle_rad = np.arccos(np.clip(dot_product / magnitudes, -1.0, 1.0))
-
-        return np.degrees(angle_rad)
-
-    def angle_with_horizontal(self, vector: np.ndarray, reference_axis: str = 'x') -> float:
-        """Calculate angle between vector and horizontal plane"""
-        if reference_axis == 'x':
-            horizontal = np.array([1, 0, 0])
-        elif reference_axis == 'y':
-            horizontal = np.array([0, 1, 0])
-        else:
-            horizontal = np.array([0, 0, 0])
-
-        if np.linalg.norm(vector) < 1e-10 or np.linalg.norm(horizontal) < 1e-10:
-            return 0.0
-
-        dot_product = np.dot(vector, horizontal)
-        magnitudes = np.linalg.norm(vector) * np.linalg.norm(horizontal)
-        angle_rad = np.arccos(np.clip(dot_product / magnitudes, -1.0, 1.0))
-
-        return np.degrees(angle_rad)
-
-    def angle_between_vectors(self, v1: np.ndarray, v2: np.ndarray) -> float:
-        """Calculate angle between two vectors in degrees"""
-        if np.linalg.norm(v1) < 1e-10 or np.linalg.norm(v2) < 1e-10:
-            return 0.0
-
-        dot_product = np.dot(v1, v2)
-        magnitudes = np.linalg.norm(v1) * np.linalg.norm(v2)
-        angle_rad = np.arccos(np.clip(dot_product / magnitudes, -1.0, 1.0))
-
-        return np.degrees(angle_rad)
-
-    def angle_between_planes(self, v1: np.ndarray, v2: np.ndarray,
-                             reference_plane: str = 'sagittal') -> float:
-        """Calculate angle between vectors projected onto specified plane"""
-        if reference_plane == 'sagittal':
-            # Project to XZ plane
-            v1_proj = np.array([v1[0], 0, v1[2]])
-            v2_proj = np.array([v2[0], 0, v2[2]])
-        elif reference_plane == 'frontal':
-            # Project to YZ plane
-            v1_proj = np.array([0, v1[1], v1[2]])
-            v2_proj = np.array([0, v2[1], v2[2]])
-        else:
-            v1_proj = v1
-            v2_proj = v2
-
-        return self.angle_between_vectors(v1_proj, v2_proj)
-
-    def get_landmark_3d(self, landmarks_3d: Dict, landmark_name: str) -> Optional[np.ndarray]:
-        """Get 3D coordinates for specified landmark"""
-        idx = JOINT_INDICES.get(landmark_name)
-        if idx is not None and idx in landmarks_3d:
-            lm = landmarks_3d[idx]
-            return np.array([lm['x'], lm['y'], lm['z']])
-        return None
-
-
-class BiomechanicsCalculator:
-    """Complete biomechanical analysis with percentiles and time proportions"""
-
-    def __init__(self, config: Dict):
-        self.config = config
-        self.angle_calculator = JointAngleCalculator(config)
-        self.percentile_levels = config.get('percentile_levels', [50, 90, 95])
-        self.time_thresholds = config.get('time_thresholds', [20, 30, 45, 60])
+        self.filter_type = config.get('filter_type', 'savgol')
+        self.calculate_velocity = config.get('calculate_velocity', True)
+        self.fps = config.get('fps', 30)
+
+        # Validate filter type
+        if self.filter_type not in ['savgol', 'moving_average', 'none']:
+            logger.warning(f"Unknown filter type '{self.filter_type}'. Using 'savgol'.")
+            self.filter_type = 'savgol'
 
     def calculate_angles_from_poses(self, poses_data: List[Dict]) -> pd.DataFrame:
-        """Calculate joint angles from pose data"""
-        angle_records = []
+        """
+        Calculate all joint angles from pose landmarks.
 
-        for pose in poses_data:
-            # Handle both 'landmarks' and 'landmarks_3d' keys
-            landmarks = pose.get('landmarks_3d') or pose.get('landmarks')
-            
-            if landmarks:
-                angles = self.angle_calculator.calculate_all_angles(
-                    landmarks,
-                    pose['frame_idx']
+        Args:
+            poses_data: List of pose dictionaries, each containing:
+                - 'landmarks': list of (x, y, z, visibility) tuples
+                - 'timestamp': float (seconds)
+                - 'frame_number': int
+
+        Returns:
+            DataFrame with columns for each joint angle and metadata
+        """
+        if not poses_data:
+            logger.warning("No pose data provided")
+            return pd.DataFrame()
+
+        logger.info(f"Calculating angles for {len(poses_data)} frames")
+
+        # Initialize results dictionary
+        results = {
+            'frame_number': [],
+            'timestamp': []
+        }
+
+        # Add columns for each joint angle
+        all_joints = list(JOINT_PAIRS.keys())
+        for joint in all_joints:
+            results[f'{joint}_angle'] = []
+
+        # Process each frame
+        for frame_data in poses_data:
+            frame_number = frame_data.get('frame_number', 0)
+            timestamp = frame_data.get('timestamp', 0.0)
+            landmarks = frame_data.get('landmarks', [])
+
+            results['frame_number'].append(frame_number)
+            results['timestamp'].append(timestamp)
+
+            # Calculate angles for this frame
+            frame_angles = self._calculate_frame_angles(landmarks)
+
+            # Add angles to results
+            for joint in all_joints:
+                angle_key = f'{joint}_angle'
+                results[angle_key].append(frame_angles.get(joint, np.nan))
+
+        # Create DataFrame
+        angles_df = pd.DataFrame(results)
+
+        # Calculate derived centers (shoulder_center, hip_center)
+        angles_df = self._calculate_body_centers(angles_df)
+
+        # Apply smoothing if configured
+        if self.filter_type != 'none':
+            angles_df = self._smooth_angles(angles_df)
+
+        # Calculate velocities if enabled
+        if self.calculate_velocity:
+            angles_df = self._calculate_velocities(angles_df)
+
+        logger.info(f"Successfully calculated angles for {len(angles_df)} frames")
+        return angles_df
+
+    def _calculate_frame_angles(self, landmarks: List) -> Dict[str, float]:
+        """
+        Calculate all joint angles for a single frame.
+
+        Args:
+            landmarks: List of landmark objects from MediaPipe
+                      Each landmark has x, y, z, visibility attributes
+
+        Returns:
+            Dictionary mapping joint names to angles in degrees
+        """
+        angles = {}
+
+        if not landmarks or len(landmarks) < 33:
+            logger.debug(f"Insufficient landmarks: {len(landmarks) if landmarks else 0}")
+            return angles
+
+        # Create a dictionary mapping landmark names to coordinates
+        coords = {}
+        visible_count = 0
+
+        for name, idx in JOINT_INDICES.items():
+            if idx < len(landmarks):
+                landmark = landmarks[idx]
+
+                try:
+                    # Handle MediaPipe landmark objects (have x, y, z, visibility attributes)
+                    if hasattr(landmark, 'visibility'):
+                        # MediaPipe Python API uses 'visibility' attribute
+                        visibility = getattr(landmark, 'visibility', 0)
+                        if visibility > 0.5:  # visibility threshold
+                            coords[name] = np.array([landmark.x, landmark.y, landmark.z])
+                            visible_count += 1
+
+                    # Handle dictionary format
+                    elif isinstance(landmark, dict):
+                        visibility = landmark.get('visibility', 1.0)
+                        if visibility > 0.5:
+                            coords[name] = np.array([
+                                landmark.get('x', 0),
+                                landmark.get('y', 0),
+                                landmark.get('z', 0)
+                            ])
+                            visible_count += 1
+
+                    # Handle tuple/list format (x, y, z, visibility)
+                    elif isinstance(landmark, (tuple, list)) and len(landmark) >= 4:
+                        if landmark[3] > 0.5:  # visibility threshold
+                            coords[name] = np.array(landmark[:3])
+                            visible_count += 1
+
+                    # Handle simple coordinate objects without visibility (assume visible)
+                    elif hasattr(landmark, 'x') and hasattr(landmark, 'y'):
+                        z = getattr(landmark, 'z', 0)
+                        coords[name] = np.array([landmark.x, landmark.y, z])
+                        visible_count += 1
+
+                except (AttributeError, IndexError, TypeError, KeyError) as e:
+                    logger.debug(f"Error processing landmark {name}: {e}")
+                    continue
+
+        logger.debug(f"Detected {visible_count} visible landmarks")
+
+        if visible_count < 10:  # Not enough landmarks detected
+            logger.warning(f"Only {visible_count} landmarks detected with good visibility")
+            return angles
+
+        # Calculate 3-point angles (joint flexion/extension)
+        for joint in THREE_POINT_JOINTS:
+            if joint in JOINT_PAIRS:
+                points = JOINT_PAIRS[joint]
+                if len(points) == 3:
+                    p1_name, p2_name, p3_name = points
+
+                    if (p1_name in coords and p2_name in coords and p3_name in coords):
+                        p1 = coords[p1_name]
+                        p2 = coords[p2_name]
+                        p3 = coords[p3_name]
+
+                        angle = self._calculate_3point_angle(p1, p2, p3)
+                        if not np.isnan(angle):
+                            angles[joint] = angle
+
+        # Calculate 2-point angles (relative to reference)
+        for joint in TWO_POINT_JOINTS:
+            if joint in JOINT_PAIRS:
+                points = JOINT_PAIRS[joint]
+                if len(points) == 2:
+                    start_name, end_name = points
+
+                    if start_name in coords and end_name in coords:
+                        start = coords[start_name]
+                        end = coords[end_name]
+
+                        vector = end - start
+                        reference = REFERENCE_VECTORS.get(joint, (0, 1, 0))
+
+                        angle = self._calculate_2point_angle(vector, reference)
+                        if not np.isnan(angle):
+                            angles[joint] = angle
+
+        # Special calculations for derived angles
+        if 'left_shoulder' in coords and 'left_elbow' in coords and 'left_wrist' in coords:
+            # Left elbow angle
+            angles['left_elbow'] = self._calculate_3point_angle(
+                coords['left_shoulder'], coords['left_elbow'], coords['left_wrist']
+            )
+
+            # Left shoulder abduction (using hip as reference)
+            if 'left_hip' in coords:
+                angles['left_shoulder_abduction'] = self._calculate_3point_angle(
+                    coords['left_hip'], coords['left_shoulder'], coords['left_elbow']
                 )
-                angle_records.append(angles)
 
-        df = pd.DataFrame(angle_records)
+        if 'right_shoulder' in coords and 'right_elbow' in coords and 'right_wrist' in coords:
+            # Right elbow angle
+            angles['right_elbow'] = self._calculate_3point_angle(
+                coords['right_shoulder'], coords['right_elbow'], coords['right_wrist']
+            )
 
-        # Sort by frame index
-        if not df.empty and 'frame_idx' in df.columns:
-            df = df.sort_values('frame_idx').reset_index(drop=True)
+            # Right shoulder abduction (using hip as reference)
+            if 'right_hip' in coords:
+                angles['right_shoulder_abduction'] = self._calculate_3point_angle(
+                    coords['right_hip'], coords['right_shoulder'], coords['right_elbow']
+                )
+
+        if 'left_hip' in coords and 'left_knee' in coords and 'left_ankle' in coords:
+            angles['left_knee'] = self._calculate_3point_angle(
+                coords['left_hip'], coords['left_knee'], coords['left_ankle']
+            )
+
+            angles['left_hip'] = self._calculate_3point_angle(
+                coords['left_shoulder'] if 'left_shoulder' in coords else coords['left_hip'],
+                coords['left_hip'],
+                coords['left_knee']
+            )
+
+        if 'right_hip' in coords and 'right_knee' in coords and 'right_ankle' in coords:
+            angles['right_knee'] = self._calculate_3point_angle(
+                coords['right_hip'], coords['right_knee'], coords['right_ankle']
+            )
+
+            angles['right_hip'] = self._calculate_3point_angle(
+                coords['right_shoulder'] if 'right_shoulder' in coords else coords['right_hip'],
+                coords['right_hip'],
+                coords['right_knee']
+            )
+
+        # Calculate neck angle
+        if 'nose' in coords and 'left_shoulder' in coords and 'right_shoulder' in coords:
+            shoulder_center = (coords['left_shoulder'] + coords['right_shoulder']) / 2
+            vector = coords['nose'] - shoulder_center
+            angles['neck'] = self._calculate_2point_angle(vector, (0, 1, 0))
+
+        # Calculate trunk angle
+        if 'left_hip' in coords and 'right_hip' in coords and 'left_shoulder' in coords and 'right_shoulder' in coords:
+            hip_center = (coords['left_hip'] + coords['right_hip']) / 2
+            shoulder_center = (coords['left_shoulder'] + coords['right_shoulder']) / 2
+            vector = shoulder_center - hip_center
+            angles['trunk'] = self._calculate_2point_angle(vector, (0, 1, 0))
+
+        # Calculate upper arms (average shoulder abduction)
+        if 'left_shoulder_abduction' in angles and 'right_shoulder_abduction' in angles:
+            angles['upper_arms'] = (angles['left_shoulder_abduction'] + angles['right_shoulder_abduction']) / 2
+        elif 'left_shoulder_abduction' in angles:
+            angles['upper_arms'] = angles['left_shoulder_abduction']
+        elif 'right_shoulder_abduction' in angles:
+            angles['upper_arms'] = angles['right_shoulder_abduction']
+
+        logger.debug(f"Calculated {len(angles)} angles for frame")
+        return angles
+
+    def _calculate_3point_angle(self, p1: np.ndarray, p2: np.ndarray, p3: np.ndarray) -> float:
+        """
+        Calculate angle between vectors p1-p2 and p3-p2.
+
+        Args:
+            p1: First point
+            p2: Vertex point
+            p3: Third point
+
+        Returns:
+            Angle in degrees (0-180)
+        """
+        v1 = p1 - p2
+        v2 = p3 - p2
+
+        # Handle zero vectors
+        norm_v1 = np.linalg.norm(v1)
+        norm_v2 = np.linalg.norm(v2)
+
+        if norm_v1 < 1e-6 or norm_v2 < 1e-6:
+            return np.nan
+
+        # Normalize
+        v1_norm = v1 / norm_v1
+        v2_norm = v2 / norm_v2
+
+        # Calculate angle
+        dot_product = np.clip(np.dot(v1_norm, v2_norm), -1.0, 1.0)
+        angle_rad = np.arccos(dot_product)
+        angle_deg = np.degrees(angle_rad)
+
+        return float(angle_deg)
+
+    def _calculate_2point_angle(self, vector: np.ndarray, reference: Tuple) -> float:
+        """
+        Calculate angle between a vector and a reference direction.
+
+        Args:
+            vector: The vector to measure
+            reference: Reference direction (x, y, z)
+
+        Returns:
+            Angle in degrees (0-180)
+        """
+        ref_array = np.array(reference)
+
+        # Normalize
+        norm_vector = np.linalg.norm(vector)
+        norm_ref = np.linalg.norm(ref_array)
+
+        if norm_vector < 1e-6 or norm_ref < 1e-6:
+            return np.nan
+
+        vector_norm = vector / norm_vector
+        ref_norm = ref_array / norm_ref
+
+        # Calculate angle
+        dot_product = np.clip(np.dot(vector_norm, ref_norm), -1.0, 1.0)
+        angle_rad = np.arccos(dot_product)
+        angle_deg = np.degrees(angle_rad)
+
+        return float(angle_deg)
+
+    def _calculate_body_centers(self, df: pd.DataFrame) -> pd.DataFrame:
+        """
+        Calculate body center points from joint angles.
+
+        Args:
+            df: DataFrame with joint angles
+
+        Returns:
+            DataFrame with added center columns
+        """
+        # Make a copy to avoid SettingWithCopyWarning
+        df = df.copy()
+
+        # Calculate shoulder center (average of left and right shoulder angles if available)
+        shoulder_cols = []
+        if 'left_shoulder_abduction_angle' in df.columns:
+            shoulder_cols.append('left_shoulder_abduction_angle')
+        if 'right_shoulder_abduction_angle' in df.columns:
+            shoulder_cols.append('right_shoulder_abduction_angle')
+
+        if shoulder_cols:
+            df['shoulder_center_angle'] = df[shoulder_cols].mean(axis=1)
+
+        # Calculate hip center (average of left and right hip angles if available)
+        hip_cols = []
+        if 'left_hip_angle' in df.columns:
+            hip_cols.append('left_hip_angle')
+        if 'right_hip_angle' in df.columns:
+            hip_cols.append('right_hip_angle')
+
+        if hip_cols:
+            df['hip_center_angle'] = df[hip_cols].mean(axis=1)
 
         return df
 
-    def calculate_velocities(self, angles_df: pd.DataFrame) -> pd.DataFrame:
-        """Calculate angular velocities for all joint angles"""
-        if angles_df.empty or 'timestamp' not in angles_df.columns:
-            return angles_df
+    def _smooth_angles(self, df: pd.DataFrame) -> pd.DataFrame:
+        """
+        Apply temporal smoothing to angle time series.
 
-        # Get angle columns (excluding metadata)
-        angle_columns = [col for col in angles_df.columns
-                         if col not in ['frame_idx', 'timestamp']
-                         and not col.endswith('_velocity')]
+        Args:
+            df: DataFrame with angle columns
 
-        # Calculate velocities
-        velocities_df = angles_df.copy()
-        timestamps = angles_df['timestamp'].values
-
-        for angle_col in angle_columns:
-            if angle_col in angles_df.columns:
-                angles = angles_df[angle_col].values
-                velocities = angular_velocity(angles, timestamps)
-                velocities_df[f'{angle_col}_velocity'] = velocities
-
-        return velocities_df
-
-    def apply_smoothing(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Apply smoothing to angle and velocity data"""
-        if df.empty:
+        Returns:
+            Smoothed DataFrame
+        """
+        if self.smoothing_window < 3:
             return df
 
-        window_size = self.config.get('smoothing_window', 5)
-        if window_size % 2 == 0:
-            window_size += 1  # Ensure odd window size
+        df = df.copy()
+        angle_columns = [col for col in df.columns if col.endswith('_angle')]
 
-        smoothed_df = df.copy()
+        for col in angle_columns:
+            series = df[col].values
+            valid_mask = ~np.isnan(series)
 
-        # Identify numeric columns for smoothing
-        numeric_cols = df.select_dtypes(include=[np.number]).columns.tolist()
-        # Exclude frame_idx and timestamp from smoothing
-        numeric_cols = [col for col in numeric_cols
-                        if col not in ['frame_idx', 'timestamp']]
+            if np.sum(valid_mask) < self.smoothing_window:
+                continue
 
-        for col in numeric_cols:
-            if col in df.columns:
-                try:
-                    # Handle NaN values
-                    data = df[col].ffill().bfill().values
+            # Extract valid data
+            valid_indices = np.where(valid_mask)[0]
+            valid_data = series[valid_mask]
 
-                    if len(data) > window_size:
-                        smoothed = signal.savgol_filter(
-                            data,
-                            window_length=window_size,
-                            polyorder=2
-                        )
-                        smoothed_df[col] = smoothed
-                except Exception as e:
-                    logger.warning(f"Failed to smooth column {col}: {str(e)}")
+            try:
+                if self.filter_type == 'savgol':
+                    # Savitzky-Golay filter
+                    window_length = min(self.smoothing_window, len(valid_data))
+                    if window_length % 2 == 0:
+                        window_length += 1  # Must be odd
 
-        return smoothed_df
+                    if window_length >= 5:
+                        smoothed = signal.savgol_filter(valid_data, window_length, 2)
+                        series[valid_indices] = smoothed
 
-    def calculate_percentiles_analysis(self, df: pd.DataFrame) -> Dict:
-        """Calculate percentile analysis for key angles and velocities"""
-        analysis = {}
+                elif self.filter_type == 'moving_average':
+                    # Moving average filter
+                    window = np.ones(self.smoothing_window) / self.smoothing_window
+                    smoothed = np.convolve(valid_data, window, mode='same')
+                    series[valid_indices] = smoothed
 
-        # Key angles for percentile analysis
-        key_angles = [
-            'neck_angle', 'neck_flexion', 'neck_lateral',
-            'trunk_angle', 'trunk_flexion', 'trunk_lateral',
-            'upper_arms_angle', 'left_arm_angle', 'right_arm_angle'
-        ]
+                df[col] = series
 
-        # Calculate percentiles for angles
-        for angle_name in key_angles:
-            if angle_name in df.columns:
-                data = df[angle_name].dropna().values
-                if len(data) > 0:
-                    percentiles = calculate_percentiles(data, self.percentile_levels)
-                    analysis[f'{angle_name}_percentiles'] = percentiles
+            except Exception as e:
+                logger.debug(f"Could not smooth column {col}: {e}")
+                continue
 
-        # Calculate percentiles for velocities
-        for angle_name in key_angles:
-            velocity_name = f'{angle_name}_velocity'
-            if velocity_name in df.columns:
-                data = np.abs(df[velocity_name].dropna().values)
-                if len(data) > 0:
-                    percentiles = calculate_percentiles(data, self.percentile_levels)
-                    analysis[f'{angle_name}_velocity_percentiles'] = percentiles
+        return df
 
-        return analysis
+    def _calculate_velocities(self, df: pd.DataFrame) -> pd.DataFrame:
+        """
+        Calculate angular velocities from angle time series.
 
-    def calculate_time_proportions_analysis(self, df: pd.DataFrame) -> Dict:
-        """Calculate time proportion analysis for key angles"""
-        analysis = {}
+        Args:
+            df: DataFrame with angle columns and timestamps
 
-        # Key angles for time proportion analysis
-        key_angles = {
-            'neck_angle': 'Neck Angle',
-            'trunk_flexion': 'Trunk Flexion',
-            'trunk_angle': 'Trunk Angle',
-            'upper_arms_angle': 'Upper Arms Angle'
-        }
+        Returns:
+            DataFrame with added velocity columns
+        """
+        df = df.copy()
 
-        for angle_name, display_name in key_angles.items():
-            if angle_name in df.columns:
-                data = df[angle_name].values
-                time_props = time_proportion(data, self.time_thresholds)
-                analysis[angle_name] = {
-                    'display_name': display_name,
-                    'time_proportions': time_props
-                }
+        # Get time differences
+        if 'timestamp' in df.columns:
+            times = df['timestamp'].values
+            dt = np.diff(times, prepend=times[0])
+        else:
+            # Assume constant frame rate
+            dt = np.ones(len(df)) / self.fps
 
-        return analysis
+        angle_columns = [col for col in df.columns if col.endswith('_angle')]
 
-    def calculate_movement_characteristics(self, df: pd.DataFrame) -> Dict:
-        """Calculate movement speed characteristics"""
-        movement_stats = {}
+        for col in angle_columns:
+            velocity_col = col.replace('_angle', '_angle_velocity')
+            angles = df[col].values
 
-        # Key joints for movement analysis
-        key_joints = ['neck', 'trunk', 'upper_arms']
+            # Calculate velocity (degrees per second)
+            velocity = np.zeros_like(angles)
+            velocity[1:] = np.diff(angles) / dt[1:]
+            velocity[0] = velocity[1] if len(velocity) > 1 else 0
 
-        for joint in key_joints:
-            angle_name = f'{joint}_angle'
-            velocity_name = f'{joint}_angle_velocity'
+            # Apply simple smoothing to velocities
+            if self.smoothing_window >= 3:
+                valid_mask = ~np.isnan(velocity)
+                if np.sum(valid_mask) > self.smoothing_window:
+                    valid_indices = np.where(valid_mask)[0]
+                    valid_vel = velocity[valid_mask]
 
-            if velocity_name in df.columns:
-                velocities = df[velocity_name].dropna().values
+                    # Moving average on velocity
+                    window = np.ones(min(3, self.smoothing_window)) / min(3, self.smoothing_window)
+                    smoothed = np.convolve(valid_vel, window, mode='same')
+                    velocity[valid_indices] = smoothed
+
+            df[velocity_col] = velocity
+
+        return df
+
+    def calculate_movement_characteristics(self, angles_df: pd.DataFrame) -> Dict:
+        """
+        Calculate movement characteristics for each joint.
+
+        Args:
+            angles_df: DataFrame with angle time series
+
+        Returns:
+            Dictionary with movement metrics per joint
+        """
+        characteristics = {}
+
+        angle_columns = [col for col in angles_df.columns if col.endswith('_angle')]
+
+        for col in angle_columns:
+            joint = col.replace('_angle', '')
+            angles = angles_df[col].dropna().values
+            velocity_col = f'{joint}_angle_velocity'
+
+            if len(angles) == 0:
+                continue
+
+            joint_char = {
+                'mean_angle': float(np.mean(angles)),
+                'std_angle': float(np.std(angles)),
+                'min_angle': float(np.min(angles)),
+                'max_angle': float(np.max(angles)),
+                'angular_range': float(np.max(angles) - np.min(angles)),
+                'angle_variability': float(np.percentile(angles, 75) - np.percentile(angles, 25))
+            }
+
+            # Add velocity metrics if available
+            if velocity_col in angles_df.columns:
+                velocities = angles_df[velocity_col].dropna().values
                 abs_velocities = np.abs(velocities)
 
-                if len(abs_velocities) > 0:
-                    movement_stats[joint] = {
-                        'mean_speed': float(np.mean(abs_velocities)),
-                        'max_speed': float(np.max(abs_velocities)),
-                        'std_speed': float(np.std(abs_velocities)),
-                        'p50_speed': float(np.percentile(abs_velocities, 50)),
-                        'p90_speed': float(np.percentile(abs_velocities, 90)),
-                        'p95_speed': float(np.percentile(abs_velocities, 95)),
-                        'time_static': float(np.sum(abs_velocities < 5) / len(velocities)),
-                        'time_slow': float(np.sum((abs_velocities >= 5) & (abs_velocities < 15)) / len(velocities)),
-                        'time_fast': float(np.sum(abs_velocities >= 15) / len(velocities))
-                    }
+                if len(velocities) > 0:
+                    joint_char.update({
+                        'mean_velocity': float(np.mean(abs_velocities)),
+                        'max_velocity': float(np.max(abs_velocities)),
+                        'velocity_variability': float(np.std(abs_velocities)),
+                        'movement_smoothness': self._calculate_smoothness(angles)
+                    })
 
-        return movement_stats
+            characteristics[joint] = joint_char
 
-    def complete_analysis(self, poses_data: List[Dict]) -> Dict:
-        """Perform complete biomechanical analysis"""
-        logger.info("Starting complete biomechanical analysis")
+        return characteristics
 
-        # Calculate angles
-        angles_df = self.calculate_angles_from_poses(poses_data)
-        if angles_df.empty:
-            logger.warning("No angle data calculated")
-            return {}
+    def _calculate_smoothness(self, signal: np.ndarray) -> float:
+        """
+        Calculate movement smoothness (lower is smoother).
 
-        # Apply smoothing
-        angles_df = self.apply_smoothing(angles_df)
+        Args:
+            signal: Time series signal
 
-        # Calculate velocities
-        angles_df = self.calculate_velocities(angles_df)
+        Returns:
+            Smoothness metric (dimensionless)
+        """
+        if len(signal) < 3:
+            return 0.0
 
-        # Perform analyses
-        results = {
-            'angle_data': angles_df.to_dict('records')[:100],  # Sample for JSON
-            'percentiles': self.calculate_percentiles_analysis(angles_df),
-            'time_proportions': self.calculate_time_proportions_analysis(angles_df),
-            'movement_characteristics': self.calculate_movement_characteristics(angles_df),
-            'summary_statistics': self.calculate_summary_statistics(angles_df)
-        }
+        # Calculate jerk (derivative of acceleration)
+        velocity = np.diff(signal)
+        acceleration = np.diff(velocity)
+        if len(acceleration) < 2:
+            return 0.0
 
-        logger.info("Biomechanical analysis completed")
-        return results
+        jerk = np.diff(acceleration)
 
-    def calculate_summary_statistics(self, df: pd.DataFrame) -> Dict:
-        """Calculate summary statistics for key metrics"""
-        stats = {}
+        # Normalized jerk squared
+        signal_range = np.max(signal) - np.min(signal)
+        if signal_range < 1e-6:
+            return 0.0
 
-        key_metrics = [
-            'neck_angle', 'trunk_flexion', 'trunk_angle', 'upper_arms_angle',
-            'neck_angle_velocity', 'trunk_angle_velocity', 'upper_arms_angle_velocity'
-        ]
+        duration = len(signal)
+        normalized_jerk = np.mean(jerk ** 2) * (duration ** 3) / (signal_range ** 2)
 
-        for metric in key_metrics:
-            if metric in df.columns:
-                data = df[metric].dropna().values
-                if len(data) > 0:
-                    stats[metric] = {
-                        'mean': float(np.mean(data)),
-                        'std': float(np.std(data)),
-                        'min': float(np.min(data)),
-                        'max': float(np.max(data)),
-                        'median': float(np.median(data)),
-                        'iqr': float(np.percentile(data, 75) - np.percentile(data, 25)),
-                        'skewness': float(pd.Series(data).skew()),
-                        'kurtosis': float(pd.Series(data).kurtosis())
-                    }
+        return float(normalized_jerk)
 
-        return stats
+    def detect_static_postures(self, angles_df: pd.DataFrame,
+                               velocity_threshold: float = 5.0,
+                               min_duration: float = 2.0) -> pd.DataFrame:
+        """
+        Detect periods of static posture (low movement).
+
+        Args:
+            angles_df: DataFrame with angle time series
+            velocity_threshold: Maximum velocity for static posture (deg/s)
+            min_duration: Minimum duration for static period (seconds)
+
+        Returns:
+            DataFrame with static posture flags
+        """
+        df = angles_df.copy()
+
+        # Get all velocity columns
+        velocity_cols = [col for col in df.columns if col.endswith('_angle_velocity')]
+
+        if not velocity_cols:
+            logger.warning("No velocity data available for static detection")
+            df['is_static'] = False
+            return df
+
+        # Calculate maximum absolute velocity across all joints
+        max_velocity = np.zeros(len(df))
+        for col in velocity_cols:
+            velocities = np.abs(df[col].values)
+            max_velocity = np.maximum(max_velocity, np.nan_to_num(velocities, nan=0.0))
+
+        # Detect static frames
+        df['is_static_frame'] = max_velocity < velocity_threshold
+
+        # Find continuous static periods
+        df['static_period_id'] = (df['is_static_frame'] != df['is_static_frame'].shift()).cumsum()
+
+        # Calculate duration for each period
+        if 'timestamp' in df.columns:
+            period_durations = df.groupby('static_period_id')['timestamp'].agg(lambda x: x.max() - x.min())
+            df['static_period_duration'] = df['static_period_id'].map(period_durations)
+        else:
+            # Estimate duration from frame count
+            frames_per_period = df.groupby('static_period_id').size()
+            df['static_period_duration'] = df['static_period_id'].map(frames_per_period) / self.fps
+
+        # Mark as static only if duration meets minimum
+        df['is_static'] = (df['is_static_frame'] &
+                           (df['static_period_duration'] >= min_duration))
+
+        return df

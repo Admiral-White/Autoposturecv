@@ -1,66 +1,177 @@
-#!/usr/bin/env python3
+#!/usr/bin/env python
 """
-Generate comprehensive reports from analysis results
+Script 05: Generate Reports from Analysis Results
+Creates PDF reports and visualizations from ergonomic analysis.
 """
 
-import argparse
-import json
-import pandas as pd
-from pathlib import Path
-import sys
 import os
+import sys
+import argparse
+import logging
+from typing import Dict
 
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+# Add src to path
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
-from src.reporter import ReportGenerator
-from src.utils import load_config, setup_logging
+from src.reporter import PDFGenerator
+from src.ramp_integration import RAMPReporter
+from src.visualizer import ResultVisualizer
+from src.utils import setup_logging, load_config
+
+logger = setup_logging()
+
+
+def parse_arguments():
+    """Parse command line arguments."""
+    parser = argparse.ArgumentParser(
+        description='Generate reports from analysis results'
+    )
+
+    parser.add_argument(
+        '--results', '-r',
+        type=str,
+        required=True,
+        help='JSON file with analysis results'
+    )
+
+    parser.add_argument(
+        '--angles', '-a',
+        type=str,
+        help='CSV file with angle data (optional)'
+    )
+
+    parser.add_argument(
+        '--output', '-o',
+        type=str,
+        default='./reports',
+        help='Output directory for reports'
+    )
+
+    parser.add_argument(
+        '--config', '-c',
+        type=str,
+        default='config/default.yaml',
+        help='Configuration file'
+    )
+
+    parser.add_argument(
+        '--report-type',
+        type=str,
+        choices=['standard', 'ramp', 'both'],
+        default='both',
+        help='Type of report to generate'
+    )
+
+    parser.add_argument(
+        '--generate-plots',
+        action='store_true',
+        help='Generate visualization plots'
+    )
+
+    parser.add_argument(
+        '--plot-types',
+        nargs='+',
+        choices=['percentile', 'time_proportion', 'movement_speed',
+                 'risk_assessment', 'joint_timeseries', 'exposure_heatmap',
+                 'posture_classification', 'combined_summary', 'all'],
+        default=['all'],
+        help='Types of plots to generate'
+    )
+
+    return parser.parse_args()
+
+
+def load_results(filepath: str) -> Dict:
+    """Load analysis results from JSON file."""
+    import json
+    with open(filepath, 'r') as f:
+        return json.load(f)
+
+
+def load_angle_data(filepath: str):
+    """Load angle data from CSV file."""
+    if not filepath:
+        return None
+    import pandas as pd
+    return pd.read_csv(filepath)
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Generate comprehensive reports')
-    parser.add_argument('--input', type=str, required=True,
-                        help='Input JSON file with analysis results')
-    parser.add_argument('--output', type=str, required=True,
-                        help='Output directory for reports')
-    parser.add_argument('--config', type=str, default='config/default.yaml',
-                        help='Configuration file path')
-    parser.add_argument('--format', choices=['pdf', 'html', 'all'], default='pdf',
-                        help='Output format')
+    """Main execution function."""
+    args = parse_arguments()
 
-    args = parser.parse_args()
-    logger = setup_logging()
+    try:
+        # Load configuration
+        config = load_config(args.config)
 
-    # Load analysis results
-    with open(args.input, 'r') as f:
-        analysis_results = json.load(f)
+        # Load results
+        results = load_results(args.results)
 
-    # Load configuration
-    config = load_config(args.config)
+        # Load angle data
+        angles_df = load_angle_data(args.angles)
 
-    # Create output directory
-    output_dir = Path(args.output)
-    output_dir.mkdir(parents=True, exist_ok=True)
+        # Create output directory
+        os.makedirs(args.output, exist_ok=True)
 
-    # Initialize report generator
-    report_generator = ReportGenerator(config)
+        # Generate standard PDF report
+        if args.report_type in ['standard', 'both']:
+            logger.info("Generating standard PDF report...")
+            pdf_gen = PDFGenerator(config)
+            pdf_path = pdf_gen.generate_report(
+                results=results,
+                output_path=args.output,
+                video_name=os.path.basename(args.results)
+            )
+            logger.info(f"Standard report saved to {pdf_path}")
 
-    # Generate reports
-    if args.format in ['pdf', 'all']:
-        pdf_path = output_dir / 'analysis_report.pdf'
-        report_generator.generate_pdf_report(analysis_results, str(pdf_path))
-        logger.info(f"PDF report saved to {pdf_path}")
+        # Generate RAMP report
+        if args.report_type in ['ramp', 'both']:
+            logger.info("Generating RAMP stakeholder report...")
+            ramp_reporter = RAMPReporter(config)
+            ramp_path = ramp_reporter.generate_ramp_report(
+                results=results,
+                angles_df=angles_df,
+                output_path=args.output
+            )
+            logger.info(f"RAMP report saved to {ramp_path}")
 
-    if args.format in ['html', 'all']:
-        html_path = output_dir / 'analysis_report.html'
-        report_generator.generate_html_report(analysis_results, str(html_path))
-        logger.info(f"HTML report saved to {html_path}")
+        # Generate visualizations
+        if args.generate_plots:
+            logger.info("Generating visualizations...")
+            visualizer = ResultVisualizer(config)
 
-    # Generate executive summary
-    summary_path = output_dir / 'executive_summary.md'
-    report_generator.generate_executive_summary(analysis_results, str(summary_path))
-    logger.info(f"Executive summary saved to {summary_path}")
+            plot_types = args.plot_types
+            if 'all' in plot_types:
+                plot_types = ['percentile', 'time_proportion', 'movement_speed',
+                              'risk_assessment', 'exposure_heatmap',
+                              'posture_classification', 'combined_summary']
 
-    logger.info("Report generation completed")
+            for plot_type in plot_types:
+                try:
+                    if plot_type == 'percentile':
+                        visualizer.plot_percentile_analysis(results, args.output)
+                    elif plot_type == 'time_proportion':
+                        visualizer.plot_time_proportions(results, args.output)
+                    elif plot_type == 'movement_speed':
+                        visualizer.plot_movement_speeds(results, args.output)
+                    elif plot_type == 'risk_assessment':
+                        visualizer.plot_risk_assessment(results, args.output)
+                    elif plot_type == 'joint_timeseries' and angles_df is not None:
+                        visualizer.plot_joint_timeseries(angles_df, save_path=args.output)
+                    elif plot_type == 'exposure_heatmap':
+                        visualizer.plot_exposure_heatmap(results, args.output)
+                    elif plot_type == 'posture_classification':
+                        visualizer.plot_posture_classification(results, args.output)
+                    elif plot_type == 'combined_summary':
+                        visualizer.create_summary_plots(results, args.output)
+                except Exception as e:
+                    logger.error(f"Failed to generate {plot_type} plot: {e}")
+
+        logger.info("Report generation complete!")
+
+    except Exception as e:
+        logger.error(f"Report generation failed: {e}", exc_info=True)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

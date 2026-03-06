@@ -1,42 +1,374 @@
-# Ergonomic Thresholds
-thresholds:
-  # Angle thresholds (degrees)
-  neck:
-    neutral: [0, 15]
-    moderate: [15, 30]
-    high: [30, 45]
-    extreme: [45, 999]
+# AutoPostureCV - Ergonomic Thresholds Configuration
+# Version: 1.0.0
+# Last Updated: 2025-02-16
 
-  trunk:
-    neutral: [0, 20]
-    moderate: [20, 45]
-    high: [45, 60]
-    extreme: [60, 999]
+# This file contains detailed ergonomic thresholds for all assessment methods
+# Values are based on ergonomic research and industry standards
 
-  upper_arms:
-    neutral: [0, 20]
-    moderate: [20, 45]
-    high: [45, 90]
-    extreme: [90, 999]
+# RULA Scoring Thresholds
+rula:
+  # Table A: Upper Arm, Forearm, Wrist
+  table_a:
+    upper_arm:
+      - range: [0, 20]
+        score: 1
+        description: "20° extension to 20° flexion"
+      - range: [20, 45]
+        score: 2
+        description: "20-45° flexion"
+      - range: [45, 90]
+        score: 3
+        description: "45-90° flexion"
+      - range: [90, 180]
+        score: 4
+        description: ">90° flexion"
 
-  # Movement speed thresholds (degrees/second)
-  velocity:
+    forearm:
+      - range: [60, 100]
+        score: 1
+        description: "60-100° flexion (ideal)"
+      - range: [0, 60]
+        score: 2
+        description: "<60° flexion"
+      - range: [100, 180]
+        score: 2
+        description: ">100° flexion"
+
+    wrist:
+      - range: [-15, 15]
+        score: 1
+        description: "Neutral (±15°)"
+      - range: [15, 45]
+        score: 2
+        description: "15-45° flexion"
+      - range: [45, 180]
+        score: 3
+        description: ">45° flexion"
+      - range: [-45, -15]
+        score: 2
+        description: "15-45° extension"
+      - range: [-180, -45]
+        score: 3
+        description: ">45° extension"
+
+    wrist_twist:
+      - range: "mid_range"
+        score: 1
+        description: "Wrist in mid-range of twist"
+      - range: "end_range"
+        score: 2
+        description: "Wrist at or near end of twist range"
+
+  # Table B: Neck, Trunk, Legs
+  table_b:
     neck:
-      low: [0, 15]
-      moderate: [15, 30]
-      high: [30, 999]
+      - range: [0, 10]
+        score: 1
+        description: "0-10° flexion"
+      - range: [10, 20]
+        score: 2
+        description: "10-20° flexion"
+      - range: [20, 180]
+        score: 3
+        description: ">20° flexion or extension"
+      - range: [-180, 0]
+        score: 3
+        description: "Extension"
+      - rotation: true
+        score: 1
+        description: "Neck rotation (add 1)"
+      - side_bending: true
+        score: 1
+        description: "Neck side bending (add 1)"
 
     trunk:
-      low: [0, 20]
-      moderate: [20, 40]
-      high: [40, 999]
+      - range: [0, 10]
+        score: 1
+        description: "0-10° flexion (sitting)"
+      - range: [10, 20]
+        score: 2
+        description: "10-20° flexion"
+      - range: [20, 60]
+        score: 3
+        description: "20-60° flexion"
+      - range: [60, 180]
+        score: 4
+        description: ">60° flexion"
+      - rotation: true
+        score: 1
+        description: "Trunk rotation (add 1)"
+      - side_bending: true
+        score: 1
+        description: "Trunk side bending (add 1)"
 
+    legs:
+      - condition: "supported"
+        score: 1
+        description: "Legs and feet supported (sitting)"
+      - condition: "standing"
+        score: 1
+        description: "Standing with balanced weight"
+      - condition: "unsupported"
+        score: 2
+        description: "Unsupported legs or unbalanced"
+
+# REBA Scoring Thresholds
+reba:
+  # Group A: Neck, Trunk, Legs
+  group_a:
+    neck:
+      - range: [0, 20]
+        score: 1
+        description: "0-20° flexion"
+      - range: [20, 180]
+        score: 2
+        description: ">20° flexion"
+      - extension: true
+        score: 2
+        description: "Extension"
+      - rotation: true
+        score: 1
+        description: "Add 1 for rotation"
+      - side_bending: true
+        score: 1
+        description: "Add 1 for side bending"
+
+    trunk:
+      - range: [0, 10]
+        score: 1
+        description: "0-10° flexion (upright)"
+      - range: [10, 20]
+        score: 2
+        description: "10-20° flexion"
+      - range: [20, 60]
+        score: 3
+        description: "20-60° flexion"
+      - range: [60, 180]
+        score: 4
+        description: ">60° flexion"
+      - rotation: true
+        score: 1
+        description: "Add 1 for rotation"
+      - side_bending: true
+        score: 1
+        description: "Add 1 for side bending"
+
+    legs:
+      - condition: "bilateral_weight"
+        score: 1
+        description: "Bilateral weight bearing"
+      - condition: "unilateral_weight"
+        score: 2
+        description: "Unilateral weight bearing"
+      - condition: "kneeling"
+        score: 3
+        description: "Kneeling"
+      - condition: "squatting"
+        score: 4
+        description: "Squatting"
+      - knee_angle: [30, 60]
+        score: 1
+        description: "Add 1 if knee angle 30-60°"
+      - knee_angle: [60, 180]
+        score: 2
+        description: "Add 2 if knee angle >60°"
+
+  # Group B: Upper Arms, Lower Arms, Wrists
+  group_b:
     upper_arms:
-      low: [0, 30]
-      moderate: [30, 60]
-      high: [60, 999]
+      - range: [0, 20]
+        score: 1
+        description: "0-20° flexion/abduction"
+      - range: [20, 45]
+        score: 2
+        description: "20-45° flexion/abduction"
+      - range: [45, 90]
+        score: 3
+        description: "45-90° flexion/abduction"
+      - range: [90, 180]
+        score: 4
+        description: ">90° flexion/abduction"
+      - supported: true
+        score: -1
+        description: "Subtract 1 if supported"
+      - abducted: true
+        score: 1
+        description: "Add 1 if abducted"
+      - rotated: true
+        score: 1
+        description: "Add 1 if rotated"
 
-  # Time proportion thresholds
-  time_proportions:
-    bent_thresholds: [20, 30, 45, 60]
-    min_duration: 2.0  # seconds
+    lower_arms:
+      - range: [60, 100]
+        score: 1
+        description: "60-100° flexion"
+      - range: [0, 60]
+        score: 2
+        description: "<60° flexion"
+      - range: [100, 180]
+        score: 2
+        description: ">100° flexion"
+
+    wrists:
+      - range: [-15, 15]
+        score: 1
+        description: "Neutral"
+      - range: [15, 45]
+        score: 2
+        description: "15-45° flexion"
+      - range: [45, 180]
+        score: 3
+        description: ">45° flexion"
+      - range: [-45, -15]
+        score: 2
+        description: "15-45° extension"
+      - range: [-180, -45]
+        score: 3
+        description: ">45° extension"
+      - deviation: true
+        score: 1
+        description: "Add 1 for ulnar/radial deviation"
+      - twisted: true
+        score: 1
+        description: "Add 1 for wrist twist"
+
+# RAMP Thresholds
+ramp:
+  neck_flexion:
+    acceptable: [0, 20]
+    low_risk: [20, 45]
+    medium_risk: [45, 60]
+    high_risk: [60, 90]
+    very_high_risk: [90, 180]
+
+  trunk_flexion:
+    acceptable: [0, 20]
+    low_risk: [20, 45]
+    medium_risk: [45, 60]
+    high_risk: [60, 90]
+    very_high_risk: [90, 180]
+
+  arm_elevation:
+    acceptable: [0, 45]
+    low_risk: [45, 90]
+    medium_risk: [90, 135]
+    high_risk: [135, 160]
+    very_high_risk: [160, 180]
+
+  elbow_flexion:
+    acceptable: [60, 100]
+    low_risk: [100, 135]
+    medium_risk: [135, 160]
+    high_risk: [160, 180]
+    very_high_risk: [0, 60]
+
+  wrist_posture:
+    acceptable: [-15, 15]
+    low_risk: [15, 30]
+    medium_risk: [30, 45]
+    high_risk: [45, 60]
+    very_high_risk: [60, 180]
+
+  hip_flexion:
+    acceptable: [0, 30]
+    low_risk: [30, 60]
+    medium_risk: [60, 90]
+    high_risk: [90, 120]
+    very_high_risk: [120, 180]
+
+  knee_flexion:
+    acceptable: [0, 30]
+    low_risk: [30, 60]
+    medium_risk: [60, 90]
+    high_risk: [90, 120]
+    very_high_risk: [120, 180]
+
+  ankle_posture:
+    acceptable: [-10, 20]
+    low_risk: [20, 30]
+    medium_risk: [30, 45]
+    high_risk: [45, 60]
+    very_high_risk: [60, 180]
+
+  duration:
+    short: [0, 10]
+    moderate: [10, 25]
+    long: [25, 50]
+    very_long: [50, 100]
+
+  frequency:
+    low: [0, 2]
+    moderate: [2, 4]
+    high: [4, 999]
+
+# Exposure Thresholds
+exposure:
+  time_above_threshold:
+    neck: [20, 30, 45, 60]
+    trunk: [20, 30, 45, 60]
+    upper_arms: [20, 30, 45, 90]
+    shoulders: [20, 30, 45, 90]
+    elbows: [60, 100, 150]
+    wrists: [15, 30, 45]
+    hips: [30, 60, 90]
+    knees: [10, 30, 60]
+    ankles: [10, 20, 30]
+
+  cumulative:
+    weighting_factor: 1.0
+    neutral_angle: 20
+    max_risk_angle: 45
+
+# Velocity Risk Thresholds
+velocity_risk:
+  slow:
+    neck: 15
+    trunk: 20
+    upper_arms: 30
+    shoulders: 30
+    elbows: 45
+    wrists: 60
+    hips: 20
+    knees: 30
+    ankles: 45
+
+  moderate:
+    neck: 30
+    trunk: 40
+    upper_arms: 60
+    shoulders: 60
+    elbows: 90
+    wrists: 120
+    hips: 40
+    knees: 60
+    ankles: 90
+
+  fast:
+    neck: 999
+    trunk: 999
+    upper_arms: 999
+    shoulders: 999
+    elbows: 999
+    wrists: 999
+    hips: 999
+    knees: 999
+    ankles: 999
+
+# Posture Classification Thresholds
+posture_classification:
+  neutral: 20
+  moderate: 45
+  high: 60
+  extreme: 180
+
+# Joint-Specific Risk Weights
+risk_weights:
+  neck: 1.5
+  trunk: 1.5
+  upper_arms: 1.2
+  shoulders: 1.2
+  elbows: 1.0
+  wrists: 1.0
+  hips: 1.0
+  knees: 1.0
+  ankles: 0.8

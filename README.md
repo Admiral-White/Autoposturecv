@@ -423,10 +423,10 @@ MIT License - see LICENSE file for details
 If you use this software in your research, please cite:
 
 ```bibtex
-@software{autoposturecv2025,
+@software{autoposturecv2026,
   title={AutoPostureCV: Automated Posture Analysis with Computer Vision},
   author={Okon, Mkpouto and Inyang, Michael},
-  year={2025},
+  year={2026},
   version={1.0.0}
 }
 ```
@@ -439,7 +439,7 @@ If you use this software in your research, please cite:
 
 ## Version History
 
-### v1.0.0 (2025-01-XX)
+### v1.0.0 (2026-01-29)
 - Initial production release
 - Complete pose estimation pipeline
 - RULA/REBA ergonomic assessment
@@ -459,6 +459,6 @@ If you use this software in your research, please cite:
 
 ---
 
-**Last Updated:** 2025-01-XX  
+**Last Updated:** 2026-01-29  
 **Python Version:** 3.11.5  
 **Status:** Production Ready ✅

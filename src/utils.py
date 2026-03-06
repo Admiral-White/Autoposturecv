@@ -37,23 +37,34 @@ def setup_logging(log_level: str = "INFO", log_file: str = None) -> logging.Logg
 
 
 def load_config(config_path: str) -> Dict:
-    """Load and validate configuration from YAML file"""
-    if not os.path.exists(config_path):
-        raise FileNotFoundError(f"Configuration file not found: {config_path}")
+    """
+    Load configuration from YAML file with support for multiple files.
 
-    with open(config_path, 'r') as f:
-        config = yaml.safe_load(f)
+    Args:
+        config_path: Path to main config file or directory
 
-    # Set default values for missing keys
-    defaults = {
-        'system': {'fps': 30, 'num_cameras': 3},
-        'pose_estimation': {'min_detection_confidence': 0.7},
-        'analysis': {'percentile_levels': [50, 90, 95]}
-    }
+    Returns:
+        Configuration dictionary
+    """
 
-    for key, value in defaults.items():
-        if key not in config:
-            config[key] = value
+    config = {}
+
+    # Load main config
+    if os.path.isfile(config_path):
+        with open(config_path, 'r') as f:
+            config = yaml.safe_load(f)
+
+    # Load additional thresholds if they exist
+    base_dir = os.path.dirname(config_path)
+    thresholds_path = os.path.join(base_dir, 'thresholds.yaml')
+
+    if os.path.exists(thresholds_path):
+        with open(thresholds_path, 'r') as f:
+            thresholds = yaml.safe_load(f)
+            # Merge thresholds into config
+            if 'thresholds' not in config:
+                config['thresholds'] = {}
+            config['thresholds'].update(thresholds)
 
     return config
 

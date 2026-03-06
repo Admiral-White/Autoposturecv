@@ -370,3 +370,14 @@ class MultiViewPoseEstimator:
             'std': float(np.std(confidences)),
             'views_used': len(confidences)
         }
+
+
+    def get_supported_joints(self) -> List[str]:
+        """
+        Get list of all joints supported by the pose estimator.
+
+        Returns:
+            List of joint names
+        """
+        from .constants import JOINT_INDICES
+        return list(JOINT_INDICES.keys())
