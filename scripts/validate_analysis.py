@@ -7,6 +7,20 @@ Validates ergonomic analysis results against expected schemas and ranges.
 Supports validation of RULA, REBA, RAMP analyses, all 15 joints,
 movement analysis, exposure analysis, and recommendations.
 
+Version: 1.1.0
+Last Updated: 2026-03-07
+
+CHANGES IN THIS VERSION:
+- Added validation for research-aligned metrics (HIPE study)
+- Added arm elevation threshold validation (30°, 60°, 90°)
+- Added trunk flexion threshold validation (30°, 45°, 60°, 90°)
+- Added velocity category validation (low/medium/high)
+- Added action level flag validation
+- Added neutral recovery metrics validation
+- Enhanced schema with research metrics sections
+- Added cross-validation with research thresholds
+- All original functionality preserved unchanged
+
 Features:
 - Schema validation for all result sections
 - Range checking for all joint angles
@@ -14,6 +28,8 @@ Features:
 - RAMP score validation
 - Movement analysis validation
 - Exposure analysis validation
+- Research metrics validation
+- Action level validation
 - Recommendation quality checks
 - Batch validation support
 - HTML report generation
@@ -31,15 +47,45 @@ import os
 from datetime import datetime
 import jsonschema
 from jsonschema import validate, ValidationError
+from tqdm import tqdm
 
 # Add parent directory to path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.utils import setup_logging
-from src.constants import (
-    ANGLE_THRESHOLDS, RULA_SCORING, REBA_SCORING,
-    RAMP_RISK_MATRIX, JOINT_PAIRS
-)
+
+# ======================================================================
+# NEW: Import research constants
+# ======================================================================
+try:
+    from src.constants import (
+        ARM_ELEVATION_THRESHOLDS,
+        TRUNK_FLEXION_THRESHOLDS,
+        ARM_NEUTRAL_MAX,
+        TRUNK_NEUTRAL_MAX,
+        VELOCITY_LOW_MAX,
+        VELOCITY_HIGH_MIN,
+        VELOCITY_ACTION_MEDIAN,
+        ACTION_LEVELS
+    )
+
+    RESEARCH_AVAILABLE = True
+except ImportError:
+    RESEARCH_AVAILABLE = False
+    # Define fallback values if constants not available
+    ARM_ELEVATION_THRESHOLDS = [30, 60, 90]
+    TRUNK_FLEXION_THRESHOLDS = [30, 45, 60, 90]
+    ARM_NEUTRAL_MAX = 20
+    TRUNK_NEUTRAL_MAX = 20
+    VELOCITY_LOW_MAX = 2.5
+    VELOCITY_HIGH_MIN = 45.0
+    VELOCITY_ACTION_MEDIAN = 30.0
+    ACTION_LEVELS = {
+        'arm_30_exceed': 50.0,
+        'arm_60_exceed': 10.0,
+        'arm_median_velocity_exceed': 30.0,
+        'trunk_45_exceed': 12.5
+    }
 
 logger = setup_logging()
 
@@ -54,6 +100,8 @@ class ResultValidator:
     - Statistical consistency
     - Cross-method consistency
     - Temporal consistency
+    - Research metrics validation
+    - Action level validation
     """
 
     def __init__(self, strict_mode: bool = False):
@@ -74,11 +122,11 @@ class ResultValidator:
             'left_ankle', 'right_ankle'
         ]
 
-        # Define expected schemas
+        # Define expected schemas (including research sections)
         self.schemas = self._define_schemas()
 
     def _define_schemas(self) -> Dict:
-        """Define JSON schemas for validation."""
+        """Define JSON schemas for validation including research metrics."""
         return {
             'metadata': {
                 'type': 'object',
@@ -90,7 +138,10 @@ class ResultValidator:
                     'analyzed_joints': {'type': 'array', 'items': {'type': 'string'}},
                     'rula_enabled': {'type': 'boolean'},
                     'reba_enabled': {'type': 'boolean'},
-                    'ramp_enabled': {'type': 'boolean'}
+                    'ramp_enabled': {'type': 'boolean'},
+                    # NEW: Research flags
+                    'research_metrics_enabled': {'type': 'boolean'},
+                    'action_levels_exceeded': {'type': 'object'}
                 }
             },
             'rula_analysis': {
@@ -100,6 +151,7 @@ class ResultValidator:
                     'mean_score': {'type': 'number', 'minimum': 1, 'maximum': 7},
                     'max_score': {'type': 'number', 'minimum': 1, 'maximum': 7},
                     'min_score': {'type': 'number', 'minimum': 1, 'maximum': 7},
+                    'p90_score': {'type': 'number', 'minimum': 1, 'maximum': 7},
                     'p95_score': {'type': 'number', 'minimum': 1, 'maximum': 7},
                     'time_acceptable': {'type': 'number', 'minimum': 0, 'maximum': 1},
                     'time_investigation': {'type': 'number', 'minimum': 0, 'maximum': 1},
@@ -113,6 +165,7 @@ class ResultValidator:
                     'mean_score': {'type': 'number', 'minimum': 1, 'maximum': 15},
                     'max_score': {'type': 'number', 'minimum': 1, 'maximum': 15},
                     'min_score': {'type': 'number', 'minimum': 1, 'maximum': 15},
+                    'p90_score': {'type': 'number', 'minimum': 1, 'maximum': 15},
                     'p95_score': {'type': 'number', 'minimum': 1, 'maximum': 15}
                 }
             },
@@ -123,6 +176,7 @@ class ResultValidator:
                     'mean_score': {'type': 'number', 'minimum': 1, 'maximum': 5},
                     'max_score': {'type': 'number', 'minimum': 1, 'maximum': 5},
                     'min_score': {'type': 'number', 'minimum': 1, 'maximum': 5},
+                    'p90_score': {'type': 'number', 'minimum': 1, 'maximum': 5},
                     'p95_score': {'type': 'number', 'minimum': 1, 'maximum': 5}
                 }
             },
@@ -136,6 +190,92 @@ class ResultValidator:
                             'count': {'type': 'integer', 'minimum': 0},
                             'proportion': {'type': 'number', 'minimum': 0, 'maximum': 1},
                             'percentage': {'type': 'number', 'minimum': 0, 'maximum': 100}
+                        }
+                    },
+                    'moderate': {'type': 'object'},
+                    'high': {'type': 'object'},
+                    'extreme': {'type': 'object'}
+                }
+            },
+            # ======================================================================
+            # NEW: Research metrics schema
+            # ======================================================================
+            'research_analysis': {
+                'type': 'object',
+                'properties': {
+                    'arm_elevation': {
+                        'type': 'object',
+                        'additionalProperties': {
+                            'type': 'object',
+                            'properties': {
+                                '30': {'type': 'number', 'minimum': 0, 'maximum': 100},
+                                '60': {'type': 'number', 'minimum': 0, 'maximum': 100},
+                                '90': {'type': 'number', 'minimum': 0, 'maximum': 100}
+                            }
+                        }
+                    },
+                    'trunk_flexion': {
+                        'type': 'object',
+                        'additionalProperties': {
+                            'type': 'object',
+                            'properties': {
+                                '30': {'type': 'number', 'minimum': 0, 'maximum': 100},
+                                '45': {'type': 'number', 'minimum': 0, 'maximum': 100},
+                                '60': {'type': 'number', 'minimum': 0, 'maximum': 100},
+                                '90': {'type': 'number', 'minimum': 0, 'maximum': 100}
+                            }
+                        }
+                    },
+                    'velocity_metrics': {
+                        'type': 'object',
+                        'additionalProperties': {
+                            'type': 'object',
+                            'properties': {
+                                'low': {'type': 'number', 'minimum': 0, 'maximum': 100},
+                                'medium': {'type': 'number', 'minimum': 0, 'maximum': 100},
+                                'high': {'type': 'number', 'minimum': 0, 'maximum': 100}
+                            }
+                        }
+                    },
+                    'recovery_metrics': {
+                        'type': 'object',
+                        'additionalProperties': {
+                            'type': 'object',
+                            'properties': {
+                                'frequency_per_minute': {'type': 'number', 'minimum': 0},
+                                'total_recovery_time': {'type': 'number', 'minimum': 0},
+                                'avg_recovery_duration': {'type': 'number', 'minimum': 0},
+                                'num_recovery_periods': {'type': 'integer', 'minimum': 0}
+                            }
+                        }
+                    },
+                    'action_level_flags': {
+                        'type': 'object',
+                        'properties': {
+                            'arm_30_exceeded': {'type': 'boolean'},
+                            'arm_60_exceeded': {'type': 'boolean'},
+                            'arm_velocity_exceeded': {'type': 'boolean'},
+                            'trunk_45_exceeded': {'type': 'boolean'}
+                        }
+                    },
+                    'percentiles': {
+                        'type': 'object',
+                        'additionalProperties': {
+                            'type': 'object',
+                            'properties': {
+                                '10': {'type': 'number'},
+                                '50': {'type': 'number'},
+                                '90': {'type': 'number'}
+                            }
+                        }
+                    },
+                    'summary': {
+                        'type': 'object',
+                        'properties': {
+                            'arm_time_above_30': {'type': 'number'},
+                            'arm_time_above_60': {'type': 'number'},
+                            'trunk_time_above_45': {'type': 'number'},
+                            'arm_median_velocity': {'type': 'number'}
                         }
                     }
                 }
@@ -191,6 +331,16 @@ class ResultValidator:
         self._validate_posture_classification(results, validation_results)
         self._validate_exposure_analysis(results, validation_results)
         self._validate_movement_analysis(results, validation_results)
+
+        # ======================================================================
+        # NEW: Research metrics validation
+        # ======================================================================
+        self._validate_research_metrics(results, validation_results)
+        self._validate_action_levels(results, validation_results)
+        self._validate_velocity_metrics(results, validation_results)
+        self._validate_recovery_metrics(results, validation_results)
+        self._validate_percentiles_with_p10(results, validation_results)
+
         self._validate_recommendations(results, validation_results)
         self._validate_statistical_consistency(results, validation_results)
         self._validate_cross_method_consistency(results, validation_results)
@@ -216,7 +366,9 @@ class ResultValidator:
                 except ValidationError as e:
                     validation['errors'].append(f"Schema error in {section_name}: {e.message}")
             else:
-                validation['warnings'].append(f"Optional section missing: {section_name}")
+                # Research sections are optional
+                if section_name not in ['research_analysis']:
+                    validation['warnings'].append(f"Optional section missing: {section_name}")
 
     def _validate_metadata(self, results: Dict, validation: Dict):
         """Validate metadata section."""
@@ -241,6 +393,11 @@ class ResultValidator:
 
         if meta.get('fps', 0) not in range(1, 241):
             validation['warnings'].append(f"Unusual FPS: {meta.get('fps')}")
+
+        # NEW: Check for research flags
+        if 'research_metrics_enabled' in meta:
+            if meta['research_metrics_enabled'] and 'research_analysis' not in results:
+                validation['warnings'].append("Research metrics enabled but no research_analysis section found")
 
     def _validate_joint_coverage(self, results: Dict, validation: Dict):
         """Validate that all expected joints are present."""
@@ -284,7 +441,7 @@ class ResultValidator:
         rula = results['rula_analysis']
 
         # Check score ranges
-        for score_field in ['mean_score', 'max_score', 'min_score', 'p95_score']:
+        for score_field in ['mean_score', 'max_score', 'min_score', 'p90_score', 'p95_score']:
             if score_field in rula:
                 score = rula[score_field]
                 if not (1 <= score <= 7):
@@ -305,7 +462,7 @@ class ResultValidator:
         reba = results['reba_analysis']
 
         # Check score ranges
-        for score_field in ['mean_score', 'max_score', 'min_score', 'p95_score']:
+        for score_field in ['mean_score', 'max_score', 'min_score', 'p90_score', 'p95_score']:
             if score_field in reba:
                 score = reba[score_field]
                 if not (1 <= score <= 15):
@@ -330,7 +487,7 @@ class ResultValidator:
         ramp = results['ramp_analysis']
 
         # Check score ranges
-        for score_field in ['mean_score', 'max_score', 'min_score', 'p95_score']:
+        for score_field in ['mean_score', 'max_score', 'min_score', 'p90_score', 'p95_score']:
             if score_field in ramp:
                 score = ramp[score_field]
                 if not (1 <= score <= 5):
@@ -420,6 +577,13 @@ class ResultValidator:
                             f"Mean velocity > max velocity for {joint}"
                         )
 
+                # NEW: Check against research thresholds
+                if 'median_velocity' in stats:
+                    if stats['median_velocity'] > VELOCITY_ACTION_MEDIAN:
+                        validation['warnings'].append(
+                            f"Median velocity for {joint} exceeds action level: {stats['median_velocity']:.1f}°/s > {VELOCITY_ACTION_MEDIAN}°/s"
+                        )
+
         # Validate frequency analysis
         if 'frequency_analysis' in movement:
             for joint, freq_data in movement['frequency_analysis'].items():
@@ -429,6 +593,156 @@ class ResultValidator:
                         validation['warnings'].append(
                             f"Unrealistic movement frequency for {joint}: {freq}/min"
                         )
+
+    # ======================================================================
+    # NEW: Research metrics validation methods
+    # ======================================================================
+
+    def _validate_research_metrics(self, results: Dict, validation: Dict):
+        """Validate research-aligned metrics section."""
+        if 'research_analysis' not in results:
+            validation['warnings'].append("Research analysis not present")
+            return
+
+        research = results['research_analysis']
+
+        # Validate arm elevation thresholds
+        if 'arm_elevation' in research:
+            for joint, thresholds in research['arm_elevation'].items():
+                for thresh in ARM_ELEVATION_THRESHOLDS:
+                    if thresh in thresholds:
+                        val = thresholds[thresh]
+                        if not (0 <= val <= 100):
+                            validation['errors'].append(
+                                f"Arm elevation {joint} >{thresh}° value out of range: {val}"
+                            )
+                    else:
+                        validation['warnings'].append(
+                            f"Arm elevation {joint} missing threshold {thresh}°"
+                        )
+            validation['checks'].append("Arm elevation thresholds validated")
+
+        # Validate trunk flexion thresholds
+        if 'trunk_flexion' in research:
+            for joint, thresholds in research['trunk_flexion'].items():
+                for thresh in TRUNK_FLEXION_THRESHOLDS:
+                    if thresh in thresholds:
+                        val = thresholds[thresh]
+                        if not (0 <= val <= 100):
+                            validation['errors'].append(
+                                f"Trunk flexion {joint} >{thresh}° value out of range: {val}"
+                            )
+                    else:
+                        validation['warnings'].append(
+                            f"Trunk flexion {joint} missing threshold {thresh}°"
+                        )
+            validation['checks'].append("Trunk flexion thresholds validated")
+
+    def _validate_action_levels(self, results: Dict, validation: Dict):
+        """Validate action level flags."""
+        if 'research_analysis' not in results:
+            return
+
+        research = results['research_analysis']
+
+        if 'action_level_flags' not in research:
+            validation['warnings'].append("Action level flags not present in research analysis")
+            return
+
+        flags = research['action_level_flags']
+        expected_flags = ['arm_30_exceeded', 'arm_60_exceeded',
+                          'arm_velocity_exceeded', 'trunk_45_exceeded']
+
+        for flag in expected_flags:
+            if flag not in flags:
+                validation['warnings'].append(f"Missing action level flag: {flag}")
+            elif not isinstance(flags[flag], bool):
+                validation['errors'].append(f"Action level flag {flag} must be boolean")
+
+        # Check consistency with summary metrics
+        if 'summary' in research:
+            summary = research['summary']
+            if 'arm_time_above_30' in summary and 'arm_30_exceeded' in flags:
+                expected = summary['arm_time_above_30'] > ACTION_LEVELS['arm_30_exceed']
+                if flags['arm_30_exceeded'] != expected:
+                    validation['warnings'].append(
+                        f"Arm 30° action level flag inconsistent with summary: "
+                        f"flag={flags['arm_30_exceeded']}, expected={expected}"
+                    )
+
+    def _validate_velocity_metrics(self, results: Dict, validation: Dict):
+        """Validate velocity category metrics."""
+        if 'research_analysis' not in results:
+            return
+
+        research = results['research_analysis']
+
+        if 'velocity_metrics' not in research:
+            return
+
+        for joint, categories in research['velocity_metrics'].items():
+            # Check that categories sum to approximately 100%
+            total = categories.get('low', 0) + categories.get('medium', 0) + categories.get('high', 0)
+            if not (99 <= total <= 101):  # Allow small floating point error
+                validation['warnings'].append(
+                    f"Velocity categories for {joint} sum to {total:.1f}%, expected 100%"
+                )
+
+            # Check individual category ranges
+            for cat in ['low', 'medium', 'high']:
+                if cat in categories:
+                    val = categories[cat]
+                    if not (0 <= val <= 100):
+                        validation['errors'].append(
+                            f"Velocity category {cat} for {joint} out of range: {val}"
+                        )
+
+    def _validate_recovery_metrics(self, results: Dict, validation: Dict):
+        """Validate neutral recovery metrics."""
+        if 'research_analysis' not in results:
+            return
+
+        research = results['research_analysis']
+
+        if 'recovery_metrics' not in research:
+            return
+
+        for joint, recovery in research['recovery_metrics'].items():
+            # Check frequency is non-negative
+            freq = recovery.get('frequency_per_minute', -1)
+            if freq < 0:
+                validation['errors'].append(f"Negative recovery frequency for {joint}: {freq}")
+
+            # Check total recovery time doesn't exceed total duration
+            if 'metadata' in results:
+                total_duration = results['metadata'].get('duration_seconds', 0)
+                total_recovery = recovery.get('total_recovery_time', 0)
+                if total_recovery > total_duration + 1:  # Allow small error
+                    validation['warnings'].append(
+                        f"Total recovery time ({total_recovery:.1f}s) exceeds total duration ({total_duration:.1f}s)"
+                    )
+
+    def _validate_percentiles_with_p10(self, results: Dict, validation: Dict):
+        """Validate percentile calculations including P10."""
+        if 'research_analysis' not in results:
+            return
+
+        research = results['research_analysis']
+
+        if 'percentiles' not in research:
+            return
+
+        for joint, percentiles in research['percentiles'].items():
+            # Check P10 <= P50 <= P90
+            if all(p in percentiles for p in [10, 50, 90]):
+                if percentiles[10] > percentiles[50]:
+                    validation['errors'].append(f"{joint}: P10 > P50")
+                if percentiles[50] > percentiles[90]:
+                    validation['errors'].append(f"{joint}: P50 > P90")
+
+            # Check P10 is present
+            if 10 not in percentiles:
+                validation['warnings'].append(f"{joint} missing P10 percentile")
 
     def _validate_recommendations(self, results: Dict, validation: Dict):
         """Validate recommendations."""
@@ -458,6 +772,21 @@ class ResultValidator:
             action_words = ['adjust', 'implement', 'reduce', 'provide', 'consider', 'review']
             if not any(word in rec.lower() for word in action_words):
                 validation['warnings'].append(f"Recommendation {i + 1} lacks action verb")
+
+        # NEW: Check for research-based recommendations if action levels exceeded
+        if 'research_analysis' in results:
+            research = results['research_analysis']
+            if 'action_level_flags' in research:
+                flags = research['action_level_flags']
+                exceeded = [k for k, v in flags.items() if v]
+
+                if exceeded:
+                    # Check that recommendations address the exceeded levels
+                    rec_text = ' '.join(recs).lower()
+                    if 'arm' in str(exceeded) and 'arm' not in rec_text:
+                        validation['warnings'].append("Arm action levels exceeded but no arm-related recommendations")
+                    if 'trunk' in str(exceeded) and 'trunk' not in rec_text and 'back' not in rec_text:
+                        validation['warnings'].append("Trunk action levels exceeded but no trunk/back recommendations")
 
     def _validate_statistical_consistency(self, results: Dict, validation: Dict):
         """Validate statistical consistency across results."""
@@ -511,6 +840,25 @@ class ResultValidator:
                 f"REBA={reba_score:.1f}, RAMP={ramp_score:.1f}"
             )
 
+        # NEW: Check consistency with research metrics
+        if 'research_analysis' in results:
+            research = results['research_analysis']
+            if 'summary' in research:
+                arm_60 = research['summary'].get('arm_time_above_60', 0)
+                trunk_45 = research['summary'].get('trunk_time_above_45', 0)
+
+                # High arm time should correlate with high RULA
+                if arm_60 > 20 and rula_score < 4:
+                    validation['warnings'].append(
+                        f"High arm exposure ({arm_60:.1f}% >60°) but low RULA score ({rula_score:.1f})"
+                    )
+
+                # High trunk time should correlate with high REBA
+                if trunk_45 > 20 and reba_score < 6:
+                    validation['warnings'].append(
+                        f"High trunk exposure ({trunk_45:.1f}% >45°) but low REBA score ({reba_score:.1f})"
+                    )
+
     def _calculate_quality_score(self, validation: Dict) -> float:
         """
         Calculate quality score based on validation results.
@@ -526,7 +874,7 @@ class ResultValidator:
 
     def generate_html_report(self, validation: Dict, output_path: str):
         """
-        Generate HTML validation report.
+        Generate HTML validation report including research metrics.
 
         Args:
             validation: Validation results dictionary
@@ -547,6 +895,7 @@ class ResultValidator:
                 th, td {{ border: 1px solid #ddd; padding: 8px; text-align: left; }}
                 th {{ background-color: #4CAF50; color: white; }}
                 .quality {{ font-size: 24px; font-weight: bold; }}
+                .research-badge {{ background-color: #3498db; color: white; padding: 5px; border-radius: 3px; }}
             </style>
         </head>
         <body>
@@ -586,6 +935,13 @@ class ResultValidator:
                 html += f'<li>... and {len(validation["checks"]) - 10} more</li>'
             html += "</ul>"
 
+        # Add research metrics section if present
+        if any('research' in check.lower() for check in validation['checks']):
+            html += """
+            <h2>Research Metrics Status</h2>
+            <p><span class="research-badge">HIPE Study Aligned</span></p>
+            """
+
         html += """
         </body>
         </html>
@@ -611,13 +967,16 @@ Examples:
   python scripts/validate_analysis.py --input results.json --strict
 
   # Generate HTML report
-  python scripts/validate_analysis.py --input results.json --output validation_report.html
+  python scripts/validate_analysis.py --input results.json --output validation_report.html --html
 
   # Batch validation
   python scripts/validate_analysis.py --input results/ --batch --output validation_summary.json
 
   # CI/CD integration (exit with error code on failure)
   python scripts/validate_analysis.py --input results.json --strict --ci
+
+  # Validate with research metrics focus
+  python scripts/validate_analysis.py --input results.json --research-focus
         """
     )
 
@@ -635,6 +994,8 @@ Examples:
                         help='CI mode - exit with error code on any issue')
     parser.add_argument('--verbose', '-v', action='store_true',
                         help='Verbose output')
+    parser.add_argument('--research-focus', action='store_true',
+                        help='Focus on research metrics validation')
 
     args = parser.parse_args()
 
@@ -650,12 +1011,12 @@ Examples:
 
     if input_path.is_file():
         # Single file validation
-        validation = validator.validate_results(str(input_path))
+        validation = validator.validate_results(str(args.input))
 
         # Print results
-        print("\n" + "=" * 60)
+        print("\n" + "=" * 70)
         print("AUTOPOSTURECV VALIDATION REPORT")
-        print("=" * 60)
+        print("=" * 70)
 
         print(f"\nValidation Status: {'PASS' if validation['valid'] else 'FAIL'}")
         print(f"File: {args.input}")
@@ -712,6 +1073,7 @@ Examples:
 
         batch_results = []
         failed_files = []
+        research_valid_count = 0
 
         for json_file in tqdm(json_files, desc="Validating files"):
             validation = validator.validate_results(str(json_file))
@@ -726,25 +1088,31 @@ Examples:
             if not validation['valid']:
                 failed_files.append(json_file.name)
 
+            # Count files with valid research metrics
+            if 'research_analysis' in validation.get('details', {}):
+                research_valid_count += 1
+
         # Batch summary
         summary = {
             'validation_date': datetime.now().isoformat(),
             'total_files': len(json_files),
             'passed': len([r for r in batch_results if r['valid']]),
             'failed': len(failed_files),
-            'average_quality': np.mean([r['quality_score'] for r in batch_results]),
+            'average_quality': float(np.mean([r['quality_score'] for r in batch_results])),
+            'research_metrics_present': research_valid_count,
             'results': batch_results,
             'failed_files': failed_files
         }
 
         # Print summary
-        print("\n" + "=" * 60)
+        print("\n" + "=" * 70)
         print("BATCH VALIDATION SUMMARY")
-        print("=" * 60)
+        print("=" * 70)
         print(f"Total files: {summary['total_files']}")
         print(f"Passed: {summary['passed']}")
         print(f"Failed: {summary['failed']}")
         print(f"Average quality score: {summary['average_quality']:.2f}/1.00")
+        print(f"Files with research metrics: {summary['research_metrics_present']}/{summary['total_files']}")
 
         if failed_files:
             print("\nFailed files:")

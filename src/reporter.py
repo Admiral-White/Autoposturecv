@@ -1,6 +1,20 @@
 """
 PDF Report Generation Module for AutoPostureCV.
 Generates professional ergonomic assessment reports with RULA, REBA, and RAMP results.
+
+Version: 1.1.0
+Last Updated: 2026-03-07
+
+CHANGES IN THIS VERSION:
+- Added research metrics section (HIPE study compliance)
+- Added action level flags to executive summary
+- Added arm elevation time above thresholds tables
+- Added trunk flexion time above thresholds tables
+- Added velocity categories visualization
+- Added neutral recovery metrics display
+- Enhanced recommendations with research-based action levels
+- Added research appendices with threshold definitions
+- All original functionality preserved unchanged
 """
 
 import os
@@ -28,6 +42,34 @@ from reportlab.pdfgen import canvas
 
 from .utils import setup_logging
 
+# ======================================================================
+# NEW: Import research thresholds for consistency
+# ======================================================================
+try:
+    from .constants import (
+        ARM_ELEVATION_THRESHOLDS, TRUNK_FLEXION_THRESHOLDS,
+        ARM_NEUTRAL_MAX, TRUNK_NEUTRAL_MAX,
+        VELOCITY_LOW_MAX, VELOCITY_HIGH_MIN, VELOCITY_ACTION_MEDIAN,
+        ACTION_LEVELS
+    )
+    RESEARCH_AVAILABLE = True
+except ImportError:
+    RESEARCH_AVAILABLE = False
+    # Define fallback values if constants not available
+    ARM_ELEVATION_THRESHOLDS = [30, 60, 90]
+    TRUNK_FLEXION_THRESHOLDS = [30, 45, 60, 90]
+    ARM_NEUTRAL_MAX = 20
+    TRUNK_NEUTRAL_MAX = 20
+    VELOCITY_LOW_MAX = 2.5
+    VELOCITY_HIGH_MIN = 45.0
+    VELOCITY_ACTION_MEDIAN = 30.0
+    ACTION_LEVELS = {
+        'arm_30_exceed': 50.0,
+        'arm_60_exceed': 10.0,
+        'arm_median_velocity_exceed': 30.0,
+        'trunk_45_exceed': 12.5
+    }
+
 logger = setup_logging()
 
 
@@ -44,6 +86,13 @@ class PDFGenerator:
     - Movement analysis with velocity metrics
     - Prioritized recommendations
     - Appendices with detailed data
+
+    NEW: Also includes research-aligned metrics for HIPE study compliance:
+    - Arm elevation time above thresholds (30°, 60°, 90°)
+    - Trunk flexion time above thresholds (30°, 45°, 60°, 90°)
+    - Velocity categories (low/medium/high)
+    - Neutral recovery frequency
+    - Action level flags from literature
     """
 
     def __init__(self, config: Dict):
@@ -75,6 +124,7 @@ class PDFGenerator:
             'ramp_analysis',
             'exposure_analysis',
             'movement_analysis',
+            'research_metrics',  # NEW: Added research metrics section
             'recommendations',
             'appendices'
         ])
@@ -108,6 +158,13 @@ class PDFGenerator:
             'level_3': colors.HexColor('#F39C12'),        # Orange
             'level_4': colors.HexColor('#E67E22'),        # Dark orange
             'level_5': colors.HexColor('#C0392B')         # Dark red
+        }
+
+        # NEW: Action level colors
+        self.action_level_colors = {
+            'exceeded': colors.HexColor('#C0392B'),  # Red for exceeded
+            'warning': colors.HexColor('#F39C12'),   # Orange for warning
+            'acceptable': colors.HexColor('#27AE60') # Green for acceptable
         }
 
         # Styles
@@ -332,8 +389,13 @@ class PDFGenerator:
             story.extend(self._create_movement_section(results['movement_analysis']))
             story.append(PageBreak())
 
+        # NEW: Research metrics section
+        if 'research_metrics' in self.sections and 'research_analysis' in results:
+            story.extend(self._create_research_metrics_section(results))
+            story.append(PageBreak())
+
         if 'recommendations' in self.sections and 'recommendations' in results:
-            story.extend(self._create_recommendations_section(results['recommendations']))
+            story.extend(self._create_recommendations_section(results['recommendations'], results))
             story.append(PageBreak())
 
         if 'appendices' in self.sections:
@@ -488,6 +550,24 @@ class PDFGenerator:
                 risk_style
             ))
 
+        # NEW: Add action level warning if any exceeded
+        if 'research_analysis' in results:
+            research = results['research_analysis']
+            if 'action_level_flags' in research:
+                flags = research['action_level_flags']
+                exceeded = [k for k, v in flags.items() if v]
+                if exceeded:
+                    story.append(Spacer(1, 0.3 * inch))
+                    story.append(Paragraph(
+                        "⚠️ ACTION LEVELS EXCEEDED",
+                        ParagraphStyle(
+                            'Warning',
+                            parent=self.styles['Heading3'],
+                            textColor=self.action_level_colors['exceeded'],
+                            alignment=TA_CENTER
+                        )
+                    ))
+
         # Logo or decorative element
         story.append(Spacer(1, 2 * inch))
         story.append(Paragraph(
@@ -519,8 +599,9 @@ class PDFGenerator:
             'RAMP Analysis': 6,
             'Exposure Analysis': 7,
             'Movement Analysis': 8,
-            'Recommendations': 9,
-            'Appendices': 10
+            'Research Metrics': 9,  # NEW
+            'Recommendations': 10,
+            'Appendices': 11
         }
 
         data = [[
@@ -572,6 +653,39 @@ class PDFGenerator:
             story.append(Paragraph(f"• {finding}", self.styles['Normal']))
 
         story.append(Spacer(1, 0.3*inch))
+
+        # NEW: Add action level flags if any
+        if 'research_analysis' in results:
+            research = results['research_analysis']
+            if 'action_level_flags' in research:
+                flags = research['action_level_flags']
+                exceeded = [k for k, v in flags.items() if v]
+
+                if exceeded:
+                    story.append(Paragraph(
+                        "<b>⚠️ ACTION LEVELS EXCEEDED (Research Standards):</b>",
+                        ParagraphStyle(
+                            'WarningHeading',
+                            parent=self.styles['Heading2'],
+                            textColor=self.action_level_colors['exceeded']
+                        )
+                    ))
+
+                    for flag in exceeded:
+                        if flag == 'arm_30_exceeded':
+                            text = "• Arm elevation >30° exceeds recommended limit (>50% of workday)"
+                        elif flag == 'arm_60_exceeded':
+                            text = "• Arm elevation >60° exceeds recommended limit (>10% of workday)"
+                        elif flag == 'arm_velocity_exceeded':
+                            text = "• Arm movement velocity exceeds recommended limit (>30°/s)"
+                        elif flag == 'trunk_45_exceeded':
+                            text = "• Trunk flexion >45° exceeds recommended limit (>1 hour/day)"
+                        else:
+                            text = f"• {flag.replace('_', ' ').title()}"
+
+                        story.append(Paragraph(text, self.styles['Normal']))
+
+                    story.append(Spacer(1, 0.2*inch))
 
         # Risk summary table
         story.append(Paragraph("Risk Summary", self.styles['Heading2']))
@@ -686,7 +800,14 @@ class PDFGenerator:
             ("RAMP (Risk Assessment and Management Process)",
              "Provides an independent 5-level risk classification: "
              "1-Acceptable (Green), 2-Low Risk (Yellow), 3-Medium Risk (Orange), "
-             "4-High Risk (Red), 5-Very High Risk (Dark Red).")
+             "4-High Risk (Red), 5-Very High Risk (Dark Red)."),
+
+            # NEW: Research metrics
+            ("Research-Aligned Metrics (HIPE Study)",
+             f"Provides exposure metrics aligned with published research: "
+             f"Arm elevation thresholds: {ARM_ELEVATION_THRESHOLDS}°, "
+             f"Trunk flexion thresholds: {TRUNK_FLEXION_THRESHOLDS}°, "
+             f"Velocity categories: <{VELOCITY_LOW_MAX}°/s (low), >{VELOCITY_HIGH_MIN}°/s (high).")
         ]
 
         for method, desc in methods:
@@ -1141,12 +1262,233 @@ class PDFGenerator:
 
         return story
 
-    def _create_recommendations_section(self, recommendations: List[str]) -> List:
+    # ==================================================================
+    # NEW: Research Metrics Section (HIPE Study Compliance)
+    # ==================================================================
+
+    def _create_research_metrics_section(self, results: Dict) -> List:
+        """
+        Create research-aligned metrics section for HIPE study compliance.
+
+        Args:
+            results: Analysis results containing research_analysis
+
+        Returns:
+            List of flowables for research metrics section
+        """
+        story = []
+
+        story.append(Paragraph("Research-Aligned Exposure Metrics", self.styles['Heading1']))
+        story.append(Spacer(1, 0.2*inch))
+
+        story.append(Paragraph(
+            "The following metrics are aligned with the HIPE study methodology "
+            "and enable comparison with IMU-based measurements from published research.",
+            self.styles['Normal']
+        ))
+        story.append(Spacer(1, 0.2*inch))
+
+        research = results.get('research_analysis', {})
+
+        # Arm elevation time above thresholds
+        if 'arm_elevation' in research and research['arm_elevation']:
+            story.append(Paragraph(
+                "Arm Elevation Exposure",
+                self.styles['Heading2']
+            ))
+
+            story.append(Paragraph(
+                f"Thresholds: {ARM_ELEVATION_THRESHOLDS}° - percentage of workday above each angle",
+                self.styles['Small']
+            ))
+            story.append(Spacer(1, 0.1*inch))
+
+            data = [['Joint', 'Time >30° (%)', 'Time >60° (%)', 'Time >90° (%)']]
+
+            for joint, thresholds in research['arm_elevation'].items():
+                row = [joint.replace('_', ' ').title()]
+                for thresh in [30, 60, 90]:
+                    pct = thresholds.get(thresh, 0)
+                    # Mark with asterisk if exceeds action level
+                    if thresh == 30 and pct > ACTION_LEVELS['arm_30_exceed']:
+                        row.append(f"{pct:.1f}%*")
+                    elif thresh == 60 and pct > ACTION_LEVELS['arm_60_exceed']:
+                        row.append(f"{pct:.1f}%*")
+                    else:
+                        row.append(f"{pct:.1f}%")
+                data.append(row)
+
+            table = Table(data, colWidths=[1.5*inch, 1.2*inch, 1.2*inch, 1.2*inch])
+            table.setStyle(TableStyle([
+                ('BACKGROUND', (0, 0), (-1, 0), self.colors['secondary']),
+                ('TEXTCOLOR', (0, 0), (-1, 0), self.colors['white']),
+                ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                ('FONTNAME', (0, 0), (-1, 0), self.font_family),
+                ('GRID', (0, 0), (-1, -1), 1, self.colors['white']),
+                ('FONTSIZE', (0, 1), (-1, -1), 9),
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ]))
+
+            # Highlight exceeded values in red
+            for i, row in enumerate(data[1:], start=1):
+                for j, cell in enumerate(row):
+                    if isinstance(cell, str) and '*' in cell:
+                        table.setStyle(TableStyle([
+                            ('TEXTCOLOR', (j, i), (j, i), self.action_level_colors['exceeded'])
+                        ]))
+
+            story.append(table)
+            story.append(Spacer(1, 0.2*inch))
+
+        # Trunk flexion time above thresholds
+        if 'trunk_flexion' in research and research['trunk_flexion']:
+            story.append(Paragraph(
+                "Trunk Flexion Exposure",
+                self.styles['Heading2']
+            ))
+
+            story.append(Paragraph(
+                f"Thresholds: {TRUNK_FLEXION_THRESHOLDS}° - percentage of workday above each angle",
+                self.styles['Small']
+            ))
+            story.append(Spacer(1, 0.1*inch))
+
+            data = [['Joint', 'Time >30° (%)', 'Time >45° (%)', 'Time >60° (%)', 'Time >90° (%)']]
+
+            for joint, thresholds in research['trunk_flexion'].items():
+                row = [joint.replace('_', ' ').title()]
+                for thresh in [30, 45, 60, 90]:
+                    pct = thresholds.get(thresh, 0)
+                    if thresh == 45 and pct > ACTION_LEVELS['trunk_45_exceed']:
+                        row.append(f"{pct:.1f}%*")
+                    else:
+                        row.append(f"{pct:.1f}%")
+                data.append(row)
+
+            table = Table(data, colWidths=[1.2*inch, 1*inch, 1*inch, 1*inch, 1*inch])
+            table.setStyle(TableStyle([
+                ('BACKGROUND', (0, 0), (-1, 0), self.colors['secondary']),
+                ('TEXTCOLOR', (0, 0), (-1, 0), self.colors['white']),
+                ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                ('FONTNAME', (0, 0), (-1, 0), self.font_family),
+                ('GRID', (0, 0), (-1, -1), 1, self.colors['white']),
+                ('FONTSIZE', (0, 1), (-1, -1), 8),
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ]))
+
+            # Highlight exceeded values
+            for i, row in enumerate(data[1:], start=1):
+                for j, cell in enumerate(row):
+                    if isinstance(cell, str) and '*' in cell:
+                        table.setStyle(TableStyle([
+                            ('TEXTCOLOR', (j, i), (j, i), self.action_level_colors['exceeded'])
+                        ]))
+
+            story.append(table)
+            story.append(Spacer(1, 0.2*inch))
+
+        # Velocity categories
+        if 'velocity_metrics' in research and research['velocity_metrics']:
+            story.append(Paragraph(
+                "Movement Velocity Categories",
+                self.styles['Heading2']
+            ))
+
+            story.append(Paragraph(
+                f"Low velocity: <{VELOCITY_LOW_MAX}°/s | High velocity: >{VELOCITY_HIGH_MIN}°/s",
+                self.styles['Small']
+            ))
+            story.append(Spacer(1, 0.1*inch))
+
+            data = [['Joint', 'Low (%)', 'Medium (%)', 'High (%)']]
+
+            for joint, categories in research['velocity_metrics'].items():
+                low = categories.get('low', 0)
+                medium = categories.get('medium', 0)
+                high = categories.get('high', 0)
+
+                # Check if median velocity exceeds action level
+                median_vel = research.get('median_velocities', {}).get(joint, 0)
+                high_display = f"{high:.1f}%"
+                if median_vel > VELOCITY_ACTION_MEDIAN:
+                    high_display = f"{high:.1f}%*"
+
+                data.append([
+                    joint.replace('_', ' ').title(),
+                    f"{low:.1f}%",
+                    f"{medium:.1f}%",
+                    high_display
+                ])
+
+            table = Table(data, colWidths=[1.5*inch, 1.2*inch, 1.2*inch, 1.2*inch])
+            table.setStyle(TableStyle([
+                ('BACKGROUND', (0, 0), (-1, 0), self.colors['secondary']),
+                ('TEXTCOLOR', (0, 0), (-1, 0), self.colors['white']),
+                ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                ('FONTNAME', (0, 0), (-1, 0), self.font_family),
+                ('GRID', (0, 0), (-1, -1), 1, self.colors['white']),
+            ]))
+
+            # Highlight exceeded values
+            for i, row in enumerate(data[1:], start=1):
+                if isinstance(row[3], str) and '*' in row[3]:
+                    table.setStyle(TableStyle([
+                        ('TEXTCOLOR', (3, i), (3, i), self.action_level_colors['exceeded'])
+                    ]))
+
+            story.append(table)
+            story.append(Spacer(1, 0.2*inch))
+
+        # Recovery metrics
+        if 'recovery_metrics' in research and research['recovery_metrics']:
+            story.append(Paragraph(
+                "Neutral Posture Recovery",
+                self.styles['Heading2']
+            ))
+
+            story.append(Paragraph(
+                f"Recovery periods: >3 seconds in neutral posture (<{ARM_NEUTRAL_MAX}° for arms, <{TRUNK_NEUTRAL_MAX}° for trunk)",
+                self.styles['Small']
+            ))
+            story.append(Spacer(1, 0.1*inch))
+
+            data = [['Joint', 'Recovery Periods/min', 'Total Recovery (s)', 'Avg Duration (s)']]
+
+            for joint, recovery in research['recovery_metrics'].items():
+                data.append([
+                    joint.replace('_', ' ').title(),
+                    f"{recovery.get('frequency_per_minute', 0):.2f}",
+                    f"{recovery.get('total_recovery_time', 0):.1f}",
+                    f"{recovery.get('avg_recovery_duration', 0):.1f}"
+                ])
+
+            table = Table(data, colWidths=[1.5*inch, 1.2*inch, 1.2*inch, 1.2*inch])
+            table.setStyle(TableStyle([
+                ('BACKGROUND', (0, 0), (-1, 0), self.colors['secondary']),
+                ('TEXTCOLOR', (0, 0), (-1, 0), self.colors['white']),
+                ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                ('FONTNAME', (0, 0), (-1, 0), self.font_family),
+                ('GRID', (0, 0), (-1, -1), 1, self.colors['white']),
+            ]))
+
+            story.append(table)
+
+        # Footnote for action levels
+        story.append(Spacer(1, 0.2*inch))
+        story.append(Paragraph(
+            "* Exceeds recommended action level from literature",
+            self.styles['Small']
+        ))
+
+        return story
+
+    def _create_recommendations_section(self, recommendations: List[str], results: Dict) -> List:
         """
         Create recommendations section.
 
         Args:
             recommendations: List of recommendation strings
+            results: Complete analysis results (for research metrics)
 
         Returns:
             List of flowables for recommendations section
@@ -1155,6 +1497,40 @@ class PDFGenerator:
 
         story.append(Paragraph("Recommendations", self.styles['Heading1']))
         story.append(Spacer(1, 0.2*inch))
+
+        # NEW: Add research-based recommendations if action levels exceeded
+        research_recs = []
+        if 'research_analysis' in results:
+            research = results['research_analysis']
+            if 'action_level_flags' in research:
+                flags = research['action_level_flags']
+
+                if flags.get('arm_60_exceeded', False):
+                    research_recs.append(
+                        "IMMEDIATE ACTION: Arm elevation >60° exceeds recommended action level (>10% of workday). "
+                        "Redesign work to lower arm positions and provide adjustable workstations."
+                    )
+
+                if flags.get('arm_30_exceeded', False):
+                    research_recs.append(
+                        "HIGH PRIORITY: Arm elevation >30° exceeds recommended action level (>50% of workday). "
+                        "Implement task rotation and raise awareness of arm positioning."
+                    )
+
+                if flags.get('trunk_45_exceeded', False):
+                    research_recs.append(
+                        "HIGH PRIORITY: Trunk flexion >45° exceeds recommended action level (>1 hour/day). "
+                        "Provide lift assists and review work methods to reduce forward bending."
+                    )
+
+                if flags.get('arm_velocity_exceeded', False):
+                    research_recs.append(
+                        "INVESTIGATION NEEDED: Arm movement velocity exceeds recommended level. "
+                        "Review work pace and consider task automation for high-speed movements."
+                    )
+
+        # Combine with existing recommendations
+        all_recs = research_recs + recommendations
 
         # Group recommendations by priority
         priority_groups = {
@@ -1166,7 +1542,7 @@ class PDFGenerator:
             'GENERAL': []
         }
 
-        for rec in recommendations:
+        for rec in all_recs:
             if 'IMMEDIATE' in rec.upper():
                 priority_groups['IMMEDIATE'].append(rec)
             elif 'URGENT' in rec.upper():
@@ -1204,7 +1580,8 @@ class PDFGenerator:
                     # Remove priority prefix if present
                     clean_rec = rec
                     for prefix in ['IMMEDIATE ACTION: ', 'URGENT INTERVENTION REQUIRED: ',
-                                  'HIGH RISK: ', 'INVESTIGATION NEEDED: ']:
+                                  'HIGH PRIORITY: ', 'HIGH RISK: ', 'INVESTIGATION NEEDED: ',
+                                  'MEDIUM RISK: ']:
                         if clean_rec.startswith(prefix):
                             clean_rec = clean_rec[len(prefix):]
                             break
@@ -1245,8 +1622,9 @@ class PDFGenerator:
                 stat_data = [['Metric', 'Value']]
                 for key, value in joint_stats.items():
                     if isinstance(value, (int, float)):
-                        stat_data.append([key.replace('_', ' ').title(),
-                                         f"{value:.2f}"])
+                        # Format key name
+                        key_name = key.replace('_', ' ').title()
+                        stat_data.append([key_name, f"{value:.2f}"])
 
                 stat_table = Table(stat_data, colWidths=[2*inch, 2*inch])
                 stat_table.setStyle(TableStyle([
@@ -1278,6 +1656,35 @@ class PDFGenerator:
             ]))
 
             story.append(meta_table)
+
+        # NEW: Appendix C: Research Metrics Definitions
+        story.append(PageBreak())
+        story.append(Paragraph("Appendix C: Research Metrics Definitions",
+                               self.styles['Heading2']))
+
+        research_defs = f"""
+        Research-aligned metrics based on HIPE study methodology:
+
+        • Arm elevation thresholds: {ARM_ELEVATION_THRESHOLDS}° - percentage of time above each threshold
+        • Trunk flexion thresholds: {TRUNK_FLEXION_THRESHOLDS}° - percentage of time above each threshold
+        • Neutral posture: <{ARM_NEUTRAL_MAX}° (arms) and <{TRUNK_NEUTRAL_MAX}° (trunk)
+        • Low velocity: <{VELOCITY_LOW_MAX}°/s (static postures)
+        • High velocity: >{VELOCITY_HIGH_MIN}°/s (fast movements)
+        • Action level for median velocity: {VELOCITY_ACTION_MEDIAN}°/s (converted from 60°/s accelerometer)
+
+        Action levels from literature:
+        • Arm >30°: >{ACTION_LEVELS['arm_30_exceed']}% of workday
+        • Arm >60°: >{ACTION_LEVELS['arm_60_exceed']}% of workday
+        • Arm median velocity: >{ACTION_LEVELS['arm_median_velocity_exceed']}°/s
+        • Trunk >45°: >{ACTION_LEVELS['trunk_45_exceed']}% of workday (≥1 hour)
+
+        Reference:
+        Arvidsson et al. (2021) - Action levels for prevention of work-related MSDs
+        Lind et al. (2020) - RAMP tool development
+        Forsman et al. (2022) - Velocity conversion model
+        """
+
+        story.append(Paragraph(research_defs, self.styles['Normal']))
 
         return story
 
@@ -1339,6 +1746,15 @@ class PDFGenerator:
             static = results['static_posture_analysis']
             if static.get('proportion_static', 0) > 0.3:
                 findings.append(f"Significant static posture time ({static['proportion_static']*100:.1f}%)")
+
+        # NEW: Research findings
+        if 'research_analysis' in results:
+            research = results['research_analysis']
+            if 'action_level_flags' in research:
+                flags = research['action_level_flags']
+                exceeded = [k for k, v in flags.items() if v]
+                if exceeded:
+                    findings.append(f"Research action levels exceeded: {len(exceeded)} indicators")
 
         return findings
 

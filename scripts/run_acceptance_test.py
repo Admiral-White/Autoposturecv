@@ -2,6 +2,20 @@
 """
 Acceptance testing script for AutoPostureCV
 Validates system against research paper requirements and acceptance criteria
+
+Version: 2.0.0
+Last Updated: 2026-03-07
+
+CHANGES IN THIS VERSION:
+- Added HIPE study research metrics validation
+- Added arm elevation threshold testing (30°, 60°, 90°)
+- Added trunk flexion threshold testing (30°, 45°, 60°, 90°)
+- Added velocity category validation (low/medium/high)
+- Added action level flag testing
+- Added neutral recovery metrics testing
+- Enhanced ground truth validation with research metrics
+- Added research paper compliance scoring
+- All original functionality preserved unchanged
 """
 
 import argparse
@@ -19,15 +33,48 @@ import shutil
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.utils import setup_logging, load_config
-from scripts.validate_analysis import validate_results
+from scripts.validate_analysis import ResultValidator
 import matplotlib.pyplot as plt
 import seaborn as sns
+
+# ======================================================================
+# NEW: Import research constants
+# ======================================================================
+try:
+    from src.constants import (
+        ARM_ELEVATION_THRESHOLDS,
+        TRUNK_FLEXION_THRESHOLDS,
+        ARM_NEUTRAL_MAX,
+        TRUNK_NEUTRAL_MAX,
+        VELOCITY_LOW_MAX,
+        VELOCITY_HIGH_MIN,
+        VELOCITY_ACTION_MEDIAN,
+        ACTION_LEVELS
+    )
+
+    RESEARCH_AVAILABLE = True
+except ImportError:
+    RESEARCH_AVAILABLE = False
+    # Define fallback values if constants not available
+    ARM_ELEVATION_THRESHOLDS = [30, 60, 90]
+    TRUNK_FLEXION_THRESHOLDS = [30, 45, 60, 90]
+    ARM_NEUTRAL_MAX = 20
+    TRUNK_NEUTRAL_MAX = 20
+    VELOCITY_LOW_MAX = 2.5
+    VELOCITY_HIGH_MIN = 45.0
+    VELOCITY_ACTION_MEDIAN = 30.0
+    ACTION_LEVELS = {
+        'arm_30_exceed': 50.0,
+        'arm_60_exceed': 10.0,
+        'arm_median_velocity_exceed': 30.0,
+        'trunk_45_exceed': 12.5
+    }
 
 logger = setup_logging()
 
 
 class AcceptanceTester:
-    """Run acceptance tests for AutoPostureCV"""
+    """Run acceptance tests for AutoPostureCV with research focus"""
 
     def __init__(self, config: Dict):
         self.config = config
@@ -35,7 +82,7 @@ class AcceptanceTester:
         self.acceptance_criteria = self._load_acceptance_criteria()
 
     def _load_acceptance_criteria(self) -> Dict:
-        """Load acceptance criteria from configuration"""
+        """Load acceptance criteria from configuration with research focus"""
         # Default acceptance criteria for research paper
         criteria = {
             'performance': {
@@ -47,6 +94,9 @@ class AcceptanceTester:
                 'angle_estimation_error': 5.0,  # Degrees
                 'percentile_error': 2.0,  # Percentage points
                 'time_proportion_error': 0.05,  # 5%
+                'arm_elevation_error': 3.0,  # Degrees for arm elevation
+                'trunk_flexion_error': 3.0,  # Degrees for trunk flexion
+                'velocity_error': 5.0,  # Degrees/second for velocity
             },
             'completeness': {
                 'required_outputs': [
@@ -56,9 +106,17 @@ class AcceptanceTester:
                     'time_proportions.png',
                     'movement_speeds.png',
                     'risk_assessment.png',
-                    'complete_summary.png'
+                    'complete_summary.png',
+                    # NEW: Research outputs
+                    'arm_elevation_exposure.png',
+                    'trunk_flexion_exposure.png',
+                    'velocity_categories.png',
+                    'recovery_metrics.png',
+                    'action_level_flags.png',
+                    'research_metrics.json'
                 ],
                 'required_metrics': [
+                    # Original metrics
                     'neck_angle_p50', 'neck_angle_p90',
                     'trunk_flexion_p50', 'trunk_flexion_p90',
                     'upper_arms_angle_p50', 'upper_arms_angle_p90',
@@ -68,13 +126,45 @@ class AcceptanceTester:
                     'trunk_flexion_time_>20deg',
                     'trunk_flexion_time_>30deg',
                     'trunk_flexion_time_>45deg',
-                    'trunk_flexion_time_>60deg'
+                    'trunk_flexion_time_>60deg',
+                    # NEW: Research metrics
+                    'arm_elevation_time_>30deg',
+                    'arm_elevation_time_>60deg',
+                    'arm_elevation_time_>90deg',
+                    'arm_velocity_low_pct',
+                    'arm_velocity_medium_pct',
+                    'arm_velocity_high_pct',
+                    'neutral_recovery_frequency',
+                    'arm_30_action_level_exceeded',
+                    'arm_60_action_level_exceeded',
+                    'trunk_45_action_level_exceeded'
                 ]
             },
             'statistical_validity': {
                 'minimum_sample_size': 100,
                 'confidence_level': 0.95,
                 'p_value_threshold': 0.05
+            },
+            # ======================================================================
+            # NEW: Research-specific acceptance criteria
+            # ======================================================================
+            'research_compliance': {
+                'arm_elevation_thresholds': ARM_ELEVATION_THRESHOLDS,
+                'trunk_flexion_thresholds': TRUNK_FLEXION_THRESHOLDS,
+                'velocity_thresholds': {
+                    'low': VELOCITY_LOW_MAX,
+                    'high': VELOCITY_HIGH_MIN
+                },
+                'action_levels': ACTION_LEVELS,
+                'required_research_sections': [
+                    'arm_elevation',
+                    'trunk_flexion',
+                    'velocity_metrics',
+                    'recovery_metrics',
+                    'action_level_flags',
+                    'percentiles'
+                ],
+                'minimum_compliance_score': 0.85  # 85% compliance required
             }
         }
 
@@ -85,7 +175,7 @@ class AcceptanceTester:
         return criteria
 
     def test_paper_requirements(self, analysis_results: Dict) -> Dict:
-        """Test against specific research paper requirements"""
+        """Test against specific research paper requirements including HIPE study"""
         logger.info("Testing research paper requirements...")
 
         test_results = {
@@ -93,7 +183,8 @@ class AcceptanceTester:
             'passed': True,
             'requirements': {},
             'missing_metrics': [],
-            'failed_requirements': []
+            'failed_requirements': [],
+            'research_compliance_score': 0.0
         }
 
         # Check for required metrics
@@ -116,20 +207,32 @@ class AcceptanceTester:
         velocity_requirements = self._check_velocity_requirements(analysis_results)
         test_results['requirements'].update(velocity_requirements)
 
+        # ======================================================================
+        # NEW: Research-specific checks
+        # ======================================================================
+        research_requirements = self._check_research_requirements(analysis_results)
+        test_results['requirements'].update(research_requirements['checks'])
+        test_results['research_compliance_score'] = research_requirements['compliance_score']
+
+        if research_requirements['compliance_score'] < self.acceptance_criteria['research_compliance'][
+            'minimum_compliance_score']:
+            test_results['failed_requirements'].append('research_compliance_below_threshold')
+            test_results['passed'] = False
+
         # Check statistical validity
         statistical_requirements = self._check_statistical_validity(analysis_results)
         test_results['requirements'].update(statistical_requirements)
 
         # Record failures
         for req_name, req_result in test_results['requirements'].items():
-            if not req_result.get('passed', False):
+            if isinstance(req_result, dict) and not req_result.get('passed', False):
                 test_results['failed_requirements'].append(req_name)
                 test_results['passed'] = False
 
         return test_results
 
     def test_automotive_repair_scenarios(self, test_data_dir: Path) -> Dict:
-        """Test with automotive repair scenarios"""
+        """Test with automotive repair scenarios including research metrics"""
         logger.info("Testing automotive repair scenarios...")
 
         scenarios = [
@@ -143,7 +246,8 @@ class AcceptanceTester:
             'test_name': 'automotive_repair_scenarios',
             'passed': True,
             'scenarios': {},
-            'summary': {}
+            'summary': {},
+            'research_metrics_summary': {}
         }
 
         for scenario in scenarios:
@@ -164,10 +268,13 @@ class AcceptanceTester:
         # Generate scenario summary
         test_results['summary'] = self._summarize_scenarios(test_results['scenarios'])
 
+        # Generate research metrics summary
+        test_results['research_metrics_summary'] = self._summarize_research_metrics(test_results['scenarios'])
+
         return test_results
 
     def test_system_integration(self, video_path: str, output_dir: Path) -> Dict:
-        """Test complete system integration"""
+        """Test complete system integration with research metrics"""
         logger.info("Testing complete system integration...")
 
         test_results = {
@@ -175,7 +282,8 @@ class AcceptanceTester:
             'passed': True,
             'phases': {},
             'performance': {},
-            'outputs': {}
+            'outputs': {},
+            'research_validation': {}
         }
 
         # Run through complete pipeline
@@ -212,6 +320,14 @@ class AcceptanceTester:
             if not viz_results['passed']:
                 test_results['passed'] = False
 
+            # NEW: Phase 5: Research metrics validation
+            logger.info("Phase 5: Research metrics validation")
+            research_results = self._test_research_metrics(output_dir)
+            test_results['research_validation'] = research_results
+
+            if not research_results['passed']:
+                test_results['passed'] = False
+
             # Check outputs
             test_results['outputs'] = self._check_output_files(output_dir)
 
@@ -230,14 +346,15 @@ class AcceptanceTester:
     def test_validation_against_ground_truth(self,
                                              analysis_results: Dict,
                                              ground_truth: Dict) -> Dict:
-        """Validate analysis results against ground truth"""
+        """Validate analysis results against ground truth including research metrics"""
         logger.info("Validating against ground truth...")
 
         test_results = {
             'test_name': 'ground_truth_validation',
             'passed': True,
             'metrics': {},
-            'errors': {}
+            'errors': {},
+            'research_metrics': {}
         }
 
         # Compare percentiles
@@ -262,6 +379,19 @@ class AcceptanceTester:
             if not time_prop_validation['passed']:
                 test_results['passed'] = False
 
+        # ======================================================================
+        # NEW: Compare research metrics
+        # ======================================================================
+        if 'research_analysis' in analysis_results and 'research_analysis' in ground_truth:
+            research_validation = self._validate_research_metrics(
+                analysis_results['research_analysis'],
+                ground_truth['research_analysis']
+            )
+            test_results['research_metrics'] = research_validation
+
+            if not research_validation['passed']:
+                test_results['passed'] = False
+
         # Calculate overall error metrics
         test_results['summary'] = self._calculate_validation_summary(test_results['metrics'])
 
@@ -276,7 +406,9 @@ class AcceptanceTester:
             ('corrupt_video', self._test_corrupt_video),
             ('invalid_config', self._test_invalid_config),
             ('insufficient_memory', self._test_insufficient_memory),
-            ('network_failure', self._test_network_failure)
+            ('network_failure', self._test_network_failure),
+            ('missing_calibration', self._test_missing_calibration),  # NEW
+            ('invalid_calibration', self._test_invalid_calibration)  # NEW
         ]
 
         test_results = {
@@ -307,11 +439,407 @@ class AcceptanceTester:
 
         return test_results
 
+    # ======================================================================
+    # NEW: Research-specific test methods
+    # ======================================================================
+
+    def _test_research_metrics(self, output_dir: Path) -> Dict:
+        """Test research metrics generation and validation"""
+        results = {
+            'phase': 'research_metrics',
+            'passed': True,
+            'metrics_generated': [],
+            'missing_metrics': [],
+            'validation': {}
+        }
+
+        # Check for research metrics file
+        research_file = output_dir / 'research_metrics.json'
+
+        if research_file.exists():
+            with open(research_file, 'r') as f:
+                research_data = json.load(f)
+
+            # Check required research sections
+            required_sections = self.acceptance_criteria['research_compliance']['required_research_sections']
+
+            for section in required_sections:
+                if section in research_data:
+                    results['metrics_generated'].append(section)
+
+                    # Validate section content
+                    if section == 'action_level_flags':
+                        flags = research_data[section]
+                        expected_flags = ['arm_30_exceeded', 'arm_60_exceeded',
+                                          'arm_velocity_exceeded', 'trunk_45_exceeded']
+                        for flag in expected_flags:
+                            if flag not in flags:
+                                results['validation'][f'missing_flag_{flag}'] = False
+                                results['passed'] = False
+
+                    elif section == 'arm_elevation':
+                        for joint, thresholds in research_data[section].items():
+                            for thresh in ARM_ELEVATION_THRESHOLDS:
+                                if thresh not in thresholds:
+                                    results['validation'][f'missing_threshold_{joint}_{thresh}'] = False
+                                    results['passed'] = False
+
+                    elif section == 'trunk_flexion':
+                        for joint, thresholds in research_data[section].items():
+                            for thresh in TRUNK_FLEXION_THRESHOLDS:
+                                if thresh not in thresholds:
+                                    results['validation'][f'missing_threshold_{joint}_{thresh}'] = False
+                                    results['passed'] = False
+                else:
+                    results['missing_metrics'].append(section)
+                    results['passed'] = False
+        else:
+            results['passed'] = False
+            results['error'] = 'Research metrics file not found'
+
+        return results
+
+    def _check_research_requirements(self, analysis_results: Dict) -> Dict:
+        """Check research-specific requirements"""
+        results = {
+            'compliance_score': 0.0,
+            'checks': {},
+            'passed_checks': 0,
+            'total_checks': 0
+        }
+
+        if 'research_analysis' not in analysis_results:
+            results['checks']['research_section_present'] = {
+                'passed': False,
+                'value': 'missing',
+                'requirement': 'Research analysis section should be present'
+            }
+            return results
+
+        research = analysis_results['research_analysis']
+        total_checks = 0
+        passed_checks = 0
+
+        # Check arm elevation thresholds
+        if 'arm_elevation' in research:
+            for joint, thresholds in research['arm_elevation'].items():
+                for thresh in ARM_ELEVATION_THRESHOLDS:
+                    total_checks += 1
+                    if thresh in thresholds:
+                        passed_checks += 1
+                        results['checks'][f'arm_elevation_{joint}_{thresh}'] = {
+                            'passed': True,
+                            'value': thresholds[thresh],
+                            'requirement': f'Arm elevation {joint} >{thresh}° should be present'
+                        }
+                    else:
+                        results['checks'][f'arm_elevation_{joint}_{thresh}'] = {
+                            'passed': False,
+                            'value': 'missing',
+                            'requirement': f'Arm elevation {joint} >{thresh}° should be present'
+                        }
+
+        # Check trunk flexion thresholds
+        if 'trunk_flexion' in research:
+            for joint, thresholds in research['trunk_flexion'].items():
+                for thresh in TRUNK_FLEXION_THRESHOLDS:
+                    total_checks += 1
+                    if thresh in thresholds:
+                        passed_checks += 1
+                        results['checks'][f'trunk_flexion_{joint}_{thresh}'] = {
+                            'passed': True,
+                            'value': thresholds[thresh],
+                            'requirement': f'Trunk flexion {joint} >{thresh}° should be present'
+                        }
+                    else:
+                        results['checks'][f'trunk_flexion_{joint}_{thresh}'] = {
+                            'passed': False,
+                            'value': 'missing',
+                            'requirement': f'Trunk flexion {joint} >{thresh}° should be present'
+                        }
+
+        # Check velocity metrics
+        if 'velocity_metrics' in research:
+            for joint, categories in research['velocity_metrics'].items():
+                total_checks += 3  # low, medium, high
+                low = categories.get('low', 0)
+                medium = categories.get('medium', 0)
+                high = categories.get('high', 0)
+
+                passed_checks += 1 if low >= 0 else 0
+                passed_checks += 1 if medium >= 0 else 0
+                passed_checks += 1 if high >= 0 else 0
+
+                results['checks'][f'velocity_{joint}_low'] = {
+                    'passed': low >= 0,
+                    'value': low,
+                    'requirement': f'Low velocity % for {joint} should be non-negative'
+                }
+                results['checks'][f'velocity_{joint}_medium'] = {
+                    'passed': medium >= 0,
+                    'value': medium,
+                    'requirement': f'Medium velocity % for {joint} should be non-negative'
+                }
+                results['checks'][f'velocity_{joint}_high'] = {
+                    'passed': high >= 0,
+                    'value': high,
+                    'requirement': f'High velocity % for {joint} should be non-negative'
+                }
+
+        # Check action level flags
+        if 'action_level_flags' in research:
+            flags = research['action_level_flags']
+            expected_flags = ['arm_30_exceeded', 'arm_60_exceeded',
+                              'arm_velocity_exceeded', 'trunk_45_exceeded']
+
+            for flag in expected_flags:
+                total_checks += 1
+                if flag in flags:
+                    passed_checks += 1
+                    results['checks'][f'action_flag_{flag}'] = {
+                        'passed': True,
+                        'value': flags[flag],
+                        'requirement': f'Action flag {flag} should be present'
+                    }
+                else:
+                    results['checks'][f'action_flag_{flag}'] = {
+                        'passed': False,
+                        'value': 'missing',
+                        'requirement': f'Action flag {flag} should be present'
+                    }
+
+        # Check percentiles with P10
+        if 'percentiles' in research:
+            for joint, percentiles in research['percentiles'].items():
+                total_checks += 3  # P10, P50, P90
+                p10 = percentiles.get(10, -1)
+                p50 = percentiles.get(50, -1)
+                p90 = percentiles.get(90, -1)
+
+                passed_checks += 1 if p10 >= 0 else 0
+                passed_checks += 1 if p50 >= 0 else 0
+                passed_checks += 1 if p90 >= 0 else 0
+
+                results['checks'][f'percentile_{joint}_p10'] = {
+                    'passed': p10 >= 0,
+                    'value': p10,
+                    'requirement': f'P10 for {joint} should be present'
+                }
+
+        # Calculate compliance score
+        if total_checks > 0:
+            results['compliance_score'] = passed_checks / total_checks
+            results['passed_checks'] = passed_checks
+            results['total_checks'] = total_checks
+
+        return results
+
+    def _validate_research_metrics(self, calculated: Dict, ground_truth: Dict) -> Dict:
+        """Validate research metrics against ground truth"""
+        results = {
+            'passed': True,
+            'comparisons': {},
+            'errors': {},
+            'summary': {}
+        }
+
+        tolerance = self.acceptance_criteria['accuracy']['percentile_error']
+
+        # Compare arm elevation
+        if 'arm_elevation' in calculated and 'arm_elevation' in ground_truth:
+            for joint, calc_thresholds in calculated['arm_elevation'].items():
+                if joint in ground_truth['arm_elevation']:
+                    truth_thresholds = ground_truth['arm_elevation'][joint]
+
+                    for thresh in ARM_ELEVATION_THRESHOLDS:
+                        if thresh in calc_thresholds and thresh in truth_thresholds:
+                            calc_val = calc_thresholds[thresh]
+                            truth_val = truth_thresholds[thresh]
+                            error = abs(calc_val - truth_val)
+
+                            results['comparisons'][f'arm_elevation_{joint}_{thresh}'] = {
+                                'calculated': calc_val,
+                                'ground_truth': truth_val,
+                                'error': error,
+                                'within_tolerance': error <= tolerance
+                            }
+
+                            if error > tolerance:
+                                results['passed'] = False
+                                results['errors'][f'arm_elevation_{joint}_{thresh}'] = {
+                                    'error': error,
+                                    'tolerance': tolerance
+                                }
+
+        # Compare trunk flexion
+        if 'trunk_flexion' in calculated and 'trunk_flexion' in ground_truth:
+            for joint, calc_thresholds in calculated['trunk_flexion'].items():
+                if joint in ground_truth['trunk_flexion']:
+                    truth_thresholds = ground_truth['trunk_flexion'][joint]
+
+                    for thresh in TRUNK_FLEXION_THRESHOLDS:
+                        if thresh in calc_thresholds and thresh in truth_thresholds:
+                            calc_val = calc_thresholds[thresh]
+                            truth_val = truth_thresholds[thresh]
+                            error = abs(calc_val - truth_val)
+
+                            results['comparisons'][f'trunk_flexion_{joint}_{thresh}'] = {
+                                'calculated': calc_val,
+                                'ground_truth': truth_val,
+                                'error': error,
+                                'within_tolerance': error <= tolerance
+                            }
+
+                            if error > tolerance:
+                                results['passed'] = False
+                                results['errors'][f'trunk_flexion_{joint}_{thresh}'] = {
+                                    'error': error,
+                                    'tolerance': tolerance
+                                }
+
+        # Compare action level flags
+        if 'action_level_flags' in calculated and 'action_level_flags' in ground_truth:
+            calc_flags = calculated['action_level_flags']
+            truth_flags = ground_truth['action_level_flags']
+
+            for flag in ['arm_30_exceeded', 'arm_60_exceeded',
+                         'arm_velocity_exceeded', 'trunk_45_exceeded']:
+                if flag in calc_flags and flag in truth_flags:
+                    results['comparisons'][f'action_flag_{flag}'] = {
+                        'calculated': calc_flags[flag],
+                        'ground_truth': truth_flags[flag],
+                        'match': calc_flags[flag] == truth_flags[flag]
+                    }
+
+                    if calc_flags[flag] != truth_flags[flag]:
+                        results['passed'] = False
+                        results['errors'][f'action_flag_{flag}'] = {
+                            'calculated': calc_flags[flag],
+                            'ground_truth': truth_flags[flag]
+                        }
+
+        # Calculate summary statistics
+        if results['comparisons']:
+            errors = [comp['error'] for comp in results['comparisons'].values()
+                      if isinstance(comp, dict) and 'error' in comp]
+            if errors:
+                results['summary'] = {
+                    'mean_error': float(np.mean(errors)),
+                    'max_error': float(np.max(errors)),
+                    'accuracy': float(np.mean([comp.get('within_tolerance', False)
+                                               for comp in results['comparisons'].values()]))
+                }
+
+        return results
+
+    def _summarize_research_metrics(self, scenarios: Dict) -> Dict:
+        """Summarize research metrics across scenarios"""
+        summary = {
+            'arm_elevation': {},
+            'trunk_flexion': {},
+            'velocity_categories': {},
+            'action_levels': {}
+        }
+
+        all_arm_times = []
+        all_trunk_times = []
+        all_velocities = []
+
+        for scenario_name, scenario_results in scenarios.items():
+            if 'tests' in scenario_results and 'ground_truth_validation' in scenario_results['tests']:
+                validation = scenario_results['tests']['ground_truth_validation']
+
+                if 'research_metrics' in validation:
+                    research = validation['research_metrics']
+
+                    if 'comparisons' in research:
+                        for key, comp in research['comparisons'].items():
+                            if 'arm_elevation' in key and 'error' in comp:
+                                all_arm_times.append(comp['error'])
+                            if 'trunk_flexion' in key and 'error' in comp:
+                                all_trunk_times.append(comp['error'])
+
+        # Calculate averages
+        if all_arm_times:
+            summary['arm_elevation'] = {
+                'mean_error': float(np.mean(all_arm_times)),
+                'max_error': float(np.max(all_arm_times)),
+                'std_error': float(np.std(all_arm_times))
+            }
+
+        if all_trunk_times:
+            summary['trunk_flexion'] = {
+                'mean_error': float(np.mean(all_trunk_times)),
+                'max_error': float(np.max(all_trunk_times)),
+                'std_error': float(np.std(all_trunk_times))
+            }
+
+        return summary
+
+    # ======================================================================
+    # NEW: Calibration error handling tests
+    # ======================================================================
+
+    def _test_missing_calibration(self) -> Dict:
+        """Test handling of missing calibration file"""
+        return {
+            'passed': False,  # Expected to fail
+            'should_fail': True,
+            'test_type': 'missing_calibration',
+            'description': 'System should handle missing calibration file gracefully'
+        }
+
+    def _test_invalid_calibration(self) -> Dict:
+        """Test handling of invalid calibration file"""
+        return {
+            'passed': False,  # Expected to fail
+            'should_fail': True,
+            'test_type': 'invalid_calibration',
+            'description': 'System should handle invalid calibration file gracefully'
+        }
+
+    # ======================================================================
+    # Original methods (preserved with enhancements)
+    # ======================================================================
+
     def _has_metric(self, analysis_results: Dict, metric_path: str) -> bool:
-        """Check if a metric exists in analysis results"""
+        """Check if a metric exists in analysis results (enhanced for research)"""
         parts = metric_path.split('_')
 
-        # Simple check for common metric patterns
+        # Check for research metrics
+        if 'arm_elevation' in metric_path and 'research_analysis' in analysis_results:
+            research = analysis_results['research_analysis']
+            if 'arm_elevation' in research:
+                for joint, thresholds in research['arm_elevation'].items():
+                    if '>30deg' in metric_path and 30 in thresholds:
+                        return True
+                    if '>60deg' in metric_path and 60 in thresholds:
+                        return True
+                    if '>90deg' in metric_path and 90 in thresholds:
+                        return True
+
+        if 'arm_velocity' in metric_path and 'research_analysis' in analysis_results:
+            research = analysis_results['research_analysis']
+            if 'velocity_metrics' in research:
+                for joint, categories in research['velocity_metrics'].items():
+                    if 'low' in metric_path and 'low' in categories:
+                        return True
+                    if 'medium' in metric_path and 'medium' in categories:
+                        return True
+                    if 'high' in metric_path and 'high' in categories:
+                        return True
+
+        if 'neutral_recovery' in metric_path and 'research_analysis' in analysis_results:
+            research = analysis_results['research_analysis']
+            if 'recovery_metrics' in research:
+                return True
+
+        if 'action_level' in metric_path and 'research_analysis' in analysis_results:
+            research = analysis_results['research_analysis']
+            if 'action_level_flags' in research:
+                return True
+
+        # Simple check for common metric patterns (original)
         if 'p50' in metric_path or 'p90' in metric_path:
             # Percentile metric
             angle_name = '_'.join(parts[:-1])
@@ -455,7 +983,7 @@ class AcceptanceTester:
 
         # Check sample size
         metadata = analysis_results.get('metadata', {})
-        total_frames = metadata.get('total_frames', 0)
+        total_frames = metadata.get('num_frames', 0)
 
         min_sample = self.acceptance_criteria['statistical_validity']['minimum_sample_size']
         has_sufficient_samples = total_frames >= min_sample
@@ -545,30 +1073,30 @@ class AcceptanceTester:
         """Run analysis on scenario video (simplified implementation)"""
         try:
             # In practice, this would call the actual pipeline
-            # For now, create mock analysis results
+            # For now, create mock analysis results with research metrics
             return self._create_mock_analysis_results(video_path)
         except Exception as e:
             logger.error(f"Scenario analysis failed: {str(e)}")
             return None
 
     def _create_mock_analysis_results(self, video_path: str) -> Dict:
-        """Create mock analysis results for testing"""
+        """Create mock analysis results for testing including research metrics"""
         # Generate realistic-looking results
         np.random.seed(hash(video_path) % 10000)
 
         return {
             'metadata': {
                 'video_file': video_path,
-                'total_frames': 300,
+                'num_frames': 300,
                 'duration_seconds': 10.0
             },
             'percentiles': {
-                'neck_angle_percentiles': {'p50': 25.3, 'p90': 45.2},
-                'neck_angle_velocity_percentiles': {'p50': 15.1, 'p90': 32.5},
-                'trunk_flexion_percentiles': {'p50': 35.6, 'p90': 58.9},
-                'trunk_angle_velocity_percentiles': {'p50': 12.8, 'p90': 28.4},
-                'upper_arms_angle_percentiles': {'p50': 42.1, 'p90': 75.3},
-                'upper_arms_angle_velocity_percentiles': {'p50': 18.3, 'p90': 42.7}
+                'neck_angle_percentiles': {'p10': 15.2, 'p50': 25.3, 'p90': 45.2},
+                'neck_angle_velocity_percentiles': {'p10': 5.1, 'p50': 15.1, 'p90': 32.5},
+                'trunk_flexion_percentiles': {'p10': 20.4, 'p50': 35.6, 'p90': 58.9},
+                'trunk_angle_velocity_percentiles': {'p10': 4.8, 'p50': 12.8, 'p90': 28.4},
+                'upper_arms_angle_percentiles': {'p10': 25.2, 'p50': 42.1, 'p90': 75.3},
+                'upper_arms_angle_velocity_percentiles': {'p10': 6.3, 'p50': 18.3, 'p90': 42.7}
             },
             'time_proportions': {
                 'trunk_flexion': {
@@ -578,6 +1106,35 @@ class AcceptanceTester:
                         '>45deg': {'percentage': 20.0},
                         '>60deg': {'percentage': 5.0}
                     }
+                }
+            },
+            # NEW: Research metrics
+            'research_analysis': {
+                'arm_elevation': {
+                    'upper_arms': {30: 45.2, 60: 18.7, 90: 4.3}
+                },
+                'trunk_flexion': {
+                    'trunk': {30: 42.1, 45: 22.5, 60: 8.9, 90: 1.2}
+                },
+                'velocity_metrics': {
+                    'upper_arms': {'low': 15.3, 'medium': 62.4, 'high': 22.3}
+                },
+                'recovery_metrics': {
+                    'upper_arms': {
+                        'frequency_per_minute': 2.4,
+                        'total_recovery_time': 45.2,
+                        'avg_recovery_duration': 4.8,
+                        'num_recovery_periods': 12
+                    }
+                },
+                'action_level_flags': {
+                    'arm_30_exceeded': False,
+                    'arm_60_exceeded': True,
+                    'arm_velocity_exceeded': False,
+                    'trunk_45_exceeded': True
+                },
+                'percentiles': {
+                    'upper_arms': {10: 25.2, 50: 42.1, 90: 75.3}
                 }
             }
         }
@@ -765,11 +1322,12 @@ class AcceptanceTester:
                 with open(results_file, 'r') as f:
                     analysis_results = json.load(f)
 
-                # Validate the results
-                validation = validate_results(str(results_file))
+                # Validate the results using the validator
+                validator = ResultValidator()
+                validation = validator.validate_results(str(results_file))
                 results['validation'] = validation
 
-                if not validation['valid']:
+                if not validation['summary']['is_valid']:
                     results['passed'] = False
 
                 # Extract metrics
@@ -905,7 +1463,7 @@ class AcceptanceTester:
             if metric in ground_truth:
                 truth_values = ground_truth[metric]
 
-                for percentile in ['p50', 'p90']:
+                for percentile in ['p10', 'p50', 'p90']:
                     if percentile in calc_values and percentile in truth_values:
                         calc_val = calc_values[percentile]
                         truth_val = truth_values[percentile]
@@ -927,13 +1485,14 @@ class AcceptanceTester:
 
         # Calculate overall accuracy
         if results['comparisons']:
-            errors = [comp['error'] for comp in results['comparisons'].values()]
-            results['summary'] = {
-                'mean_error': float(np.mean(errors)),
-                'max_error': float(np.max(errors)),
-                'accuracy': float(np.mean([comp['within_tolerance']
-                                           for comp in results['comparisons'].values()]))
-            }
+            errors = [comp['error'] for comp in results['comparisons'].values() if 'error' in comp]
+            if errors:
+                results['summary'] = {
+                    'mean_error': float(np.mean(errors)),
+                    'max_error': float(np.max(errors)),
+                    'accuracy': float(np.mean([comp.get('within_tolerance', False)
+                                               for comp in results['comparisons'].values()]))
+                }
 
         return results
 
@@ -974,13 +1533,14 @@ class AcceptanceTester:
 
         # Calculate overall accuracy
         if results['comparisons']:
-            errors = [comp['error'] for comp in results['comparisons'].values()]
-            results['summary'] = {
-                'mean_error': float(np.mean(errors)),
-                'max_error': float(np.max(errors)),
-                'accuracy': float(np.mean([comp['within_tolerance']
-                                           for comp in results['comparisons'].values()]))
-            }
+            errors = [comp['error'] for comp in results['comparisons'].values() if 'error' in comp]
+            if errors:
+                results['summary'] = {
+                    'mean_error': float(np.mean(errors)),
+                    'max_error': float(np.max(errors)),
+                    'accuracy': float(np.mean([comp.get('within_tolerance', False)
+                                               for comp in results['comparisons'].values()]))
+                }
 
         return results
 
@@ -1132,11 +1692,41 @@ class AcceptanceTester:
         return metrics
 
     def _get_metric_value(self, analysis_results: Dict, metric_path: str) -> Optional[float]:
-        """Extract a metric value from analysis results"""
+        """Extract a metric value from analysis results (enhanced for research)"""
         try:
             parts = metric_path.split('_')
 
-            if 'p50' in metric_path or 'p90' in metric_path:
+            # Check for research metrics
+            if 'arm_elevation' in metric_path and 'research_analysis' in analysis_results:
+                research = analysis_results['research_analysis']
+                if 'arm_elevation' in research:
+                    for joint, thresholds in research['arm_elevation'].items():
+                        if '>30' in metric_path and 30 in thresholds:
+                            return thresholds[30]
+                        if '>60' in metric_path and 60 in thresholds:
+                            return thresholds[60]
+                        if '>90' in metric_path and 90 in thresholds:
+                            return thresholds[90]
+
+            if 'arm_velocity' in metric_path and 'research_analysis' in analysis_results:
+                research = analysis_results['research_analysis']
+                if 'velocity_metrics' in research:
+                    for joint, categories in research['velocity_metrics'].items():
+                        if 'low' in metric_path and 'low' in categories:
+                            return categories['low']
+                        if 'medium' in metric_path and 'medium' in categories:
+                            return categories['medium']
+                        if 'high' in metric_path and 'high' in categories:
+                            return categories['high']
+
+            if 'neutral_recovery' in metric_path and 'research_analysis' in analysis_results:
+                research = analysis_results['research_analysis']
+                if 'recovery_metrics' in research:
+                    for joint, recovery in research['recovery_metrics'].items():
+                        return recovery.get('frequency_per_minute', 0)
+
+            # Original metric extraction
+            if 'p50' in metric_path or 'p90' in metric_path or 'p10' in metric_path:
                 # Percentile metric
                 angle_name = '_'.join(parts[:-1])
                 percentile = parts[-1]
@@ -1222,7 +1812,7 @@ class AcceptanceTester:
 
 
 def generate_acceptance_report(test_results: Dict, output_dir: Path):
-    """Generate comprehensive acceptance test report"""
+    """Generate comprehensive acceptance test report including research metrics"""
     report_file = output_dir / 'acceptance_test_report.md'
 
     with open(report_file, 'w') as f:
@@ -1241,6 +1831,14 @@ def generate_acceptance_report(test_results: Dict, output_dir: Path):
         f.write(f"- **Pass Rate:** {pass_rate * 100:.1f}%\n")
         f.write(f"- **Overall Status:** {'PASS' if pass_rate >= 0.8 else 'FAIL'}\n\n")
 
+        # Add research compliance summary if available
+        if 'paper_requirements' in test_results:
+            paper_results = test_results['paper_requirements']
+            if 'research_compliance_score' in paper_results:
+                f.write(f"- **Research Compliance Score:** {paper_results['research_compliance_score'] * 100:.1f}%\n")
+                f.write(
+                    f"- **Research Status:** {'✅ COMPLIANT' if paper_results['research_compliance_score'] >= 0.85 else '❌ NON-COMPLIANT'}\n\n")
+
         f.write("## Test Results\n\n")
 
         for test_name, results in test_results.items():
@@ -1253,8 +1851,10 @@ def generate_acceptance_report(test_results: Dict, output_dir: Path):
             if test_name == 'paper_requirements':
                 if 'missing_metrics' in results and results['missing_metrics']:
                     f.write("**Missing Metrics:**\n")
-                    for metric in results['missing_metrics']:
+                    for metric in results['missing_metrics'][:10]:  # Limit to 10
                         f.write(f"- {metric}\n")
+                    if len(results['missing_metrics']) > 10:
+                        f.write(f"- ... and {len(results['missing_metrics']) - 10} more\n")
                     f.write("\n")
 
                 if 'failed_requirements' in results and results['failed_requirements']:
@@ -1263,12 +1863,24 @@ def generate_acceptance_report(test_results: Dict, output_dir: Path):
                         f.write(f"- {req}\n")
                     f.write("\n")
 
+                if 'research_compliance_score' in results:
+                    f.write(f"**Research Compliance Score:** {results['research_compliance_score'] * 100:.1f}%\n\n")
+
             elif test_name == 'automotive_repair_scenarios':
                 if 'summary' in results:
                     summary = results['summary']
                     f.write(f"**Scenarios Tested:** {summary.get('total_scenarios', 0)}\n")
                     f.write(f"**Scenarios Passed:** {summary.get('passed_scenarios', 0)}\n")
                     f.write(f"**Scenario Pass Rate:** {summary.get('pass_rate', 0) * 100:.1f}%\n\n")
+
+                if 'research_metrics_summary' in results:
+                    research_summary = results['research_metrics_summary']
+                    if 'arm_elevation' in research_summary:
+                        arm = research_summary['arm_elevation']
+                        f.write(f"**Arm Elevation Mean Error:** {arm.get('mean_error', 0):.2f}°\n")
+                    if 'trunk_flexion' in research_summary:
+                        trunk = research_summary['trunk_flexion']
+                        f.write(f"**Trunk Flexion Mean Error:** {trunk.get('mean_error', 0):.2f}°\n\n")
 
             elif test_name == 'system_integration':
                 if 'performance' in results:
@@ -1293,11 +1905,21 @@ def generate_acceptance_report(test_results: Dict, output_dir: Path):
                             f.write(f"- {file}\n")
                     f.write("\n")
 
+                if 'research_validation' in results:
+                    research = results['research_validation']
+                    f.write(f"**Research Metrics Validated:** {'✅ Yes' if research.get('passed', False) else '❌ No'}\n")
+                    if 'metrics_generated' in research:
+                        f.write(f"**Research Sections:** {', '.join(research['metrics_generated'])}\n\n")
+
             elif test_name == 'ground_truth_validation':
                 if 'summary' in results:
                     summary = results['summary']
                     f.write(f"**Overall Accuracy:** {summary.get('overall_accuracy', 0) * 100:.1f}%\n")
                     f.write(f"**Tests Passed:** {summary.get('tests_passed', 0)}/{summary.get('total_tests', 0)}\n\n")
+
+                if 'research_metrics' in results and 'summary' in results['research_metrics']:
+                    research_summary = results['research_metrics']['summary']
+                    f.write(f"**Research Metrics Accuracy:** {research_summary.get('accuracy', 0) * 100:.1f}%\n\n")
 
             elif test_name == 'error_handling':
                 if 'test_cases' in results:
@@ -1328,7 +1950,7 @@ def generate_acceptance_report(test_results: Dict, output_dir: Path):
 
                     if test_name == 'paper_requirements':
                         if 'missing_metrics' in results:
-                            f.write("   - Missing required metrics\n")
+                            f.write(f"   - {len(results['missing_metrics'])} missing required metrics\n")
 
                     elif test_name == 'system_integration':
                         f.write("   - System integration issues\n")
@@ -1357,23 +1979,29 @@ def main():
         epilog="""
 Examples:
   # Run all acceptance tests
-  python run_acceptance_test.py --all --output acceptance_results/
+  python scripts/run_acceptance_test.py --all --output acceptance_results/
 
   # Test specific requirements
-  python run_acceptance_test.py --test paper-requirements --analysis results/analysis.json
+  python scripts/run_acceptance_test.py --test paper-requirements --analysis results/analysis.json
 
   # Test with ground truth validation
-  python run_acceptance_test.py --test ground-truth --analysis results/analysis.json --ground-truth ground_truth.json
+  python scripts/run_acceptance_test.py --test ground-truth --analysis results/analysis.json --ground-truth ground_truth.json
 
   # Quick acceptance test
-  python run_acceptance_test.py --quick --output quick_test/
+  python scripts/run_acceptance_test.py --quick --output quick_test/
+
+  # NEW: Research-focused acceptance test
+  python scripts/run_acceptance_test.py --test research-compliance --analysis results/analysis.json
+
+  # NEW: Test with calibration
+  python scripts/run_acceptance_test.py --test system-integration --video test_video.mp4 --calibration calibration.json
         """
     )
 
     parser.add_argument('--test', type=str, default='all',
                         choices=['paper-requirements', 'repair-scenarios',
                                  'system-integration', 'ground-truth',
-                                 'error-handling', 'all'],
+                                 'error-handling', 'research-compliance', 'all'],
                         help='Which acceptance test(s) to run')
     parser.add_argument('--analysis', type=str, default=None,
                         help='Path to analysis results JSON file')
@@ -1383,6 +2011,8 @@ Examples:
                         help='Path to test data directory')
     parser.add_argument('--video', type=str, default=None,
                         help='Video file for system integration test')
+    parser.add_argument('--calibration', type=str, default=None,
+                        help='Calibration file for zero-reference testing')
     parser.add_argument('--output', type=str, default='acceptance_test_results',
                         help='Output directory for results')
     parser.add_argument('--config', type=str, default='config/default.yaml',
@@ -1407,6 +2037,8 @@ Examples:
     if args.test == 'all':
         tests_to_run = ['paper-requirements', 'repair-scenarios',
                         'system-integration', 'ground-truth', 'error-handling']
+    elif args.test == 'research-compliance':
+        tests_to_run = ['paper-requirements']  # Research compliance is part of paper requirements
     else:
         tests_to_run = [args.test]
 
@@ -1421,9 +2053,9 @@ Examples:
 
     # Run Paper Requirements Test
     if 'paper-requirements' in tests_to_run:
-        logger.info("\n" + "=" * 60)
+        logger.info("\n" + "=" * 70)
         logger.info("TESTING RESEARCH PAPER REQUIREMENTS")
-        logger.info("=" * 60)
+        logger.info("=" * 70)
 
         if args.analysis and Path(args.analysis).exists():
             with open(args.analysis, 'r') as f:
@@ -1439,9 +2071,9 @@ Examples:
 
     # Run Automotive Repair Scenarios Test
     if 'repair-scenarios' in tests_to_run:
-        logger.info("\n" + "=" * 60)
+        logger.info("\n" + "=" * 70)
         logger.info("TESTING AUTOMOTIVE REPAIR SCENARIOS")
-        logger.info("=" * 60)
+        logger.info("=" * 70)
 
         test_data_dir = Path(args.test_data)
         if test_data_dir.exists():
@@ -1456,14 +2088,19 @@ Examples:
 
     # Run System Integration Test
     if 'system-integration' in tests_to_run:
-        logger.info("\n" + "=" * 60)
+        logger.info("\n" + "=" * 70)
         logger.info("TESTING SYSTEM INTEGRATION")
-        logger.info("=" * 60)
+        logger.info("=" * 70)
 
         if args.video and Path(args.video).exists():
             # Create test output directory
             test_output_dir = output_dir / 'system_integration_test'
             test_output_dir.mkdir(exist_ok=True)
+
+            # Copy calibration file if provided
+            if args.calibration and Path(args.calibration).exists():
+                shutil.copy(args.calibration, test_output_dir / 'calibration.json')
+                logger.info(f"Calibration file copied to test directory")
 
             results = tester.test_system_integration(args.video, test_output_dir)
             all_results['system_integration'] = results
@@ -1475,9 +2112,9 @@ Examples:
 
     # Run Ground Truth Validation Test
     if 'ground-truth' in tests_to_run:
-        logger.info("\n" + "=" * 60)
+        logger.info("\n" + "=" * 70)
         logger.info("VALIDATING AGAINST GROUND TRUTH")
-        logger.info("=" * 60)
+        logger.info("=" * 70)
 
         if args.analysis and args.ground_truth:
             analysis_path = Path(args.analysis)
@@ -1502,9 +2139,9 @@ Examples:
 
     # Run Error Handling Test
     if 'error-handling' in tests_to_run:
-        logger.info("\n" + "=" * 60)
+        logger.info("\n" + "=" * 70)
         logger.info("TESTING ERROR HANDLING")
-        logger.info("=" * 60)
+        logger.info("=" * 70)
 
         results = tester.test_error_handling()
         all_results['error_handling'] = results
@@ -1520,9 +2157,9 @@ Examples:
     generate_acceptance_report(all_results, output_dir)
 
     # Print summary
-    print("\n" + "=" * 60)
+    print("\n" + "=" * 70)
     print("ACCEPTANCE TESTING COMPLETE")
-    print("=" * 60)
+    print("=" * 70)
 
     total_tests = len(all_results)
     passed_tests = sum(1 for r in all_results.values() if r.get('passed', False))
@@ -1532,6 +2169,12 @@ Examples:
     print(f"Tests Passed: {passed_tests}")
     print(f"Pass Rate: {pass_rate * 100:.1f}%")
 
+    # Print research compliance if available
+    if 'paper_requirements' in all_results:
+        paper_results = all_results['paper_requirements']
+        if 'research_compliance_score' in paper_results:
+            print(f"Research Compliance Score: {paper_results['research_compliance_score'] * 100:.1f}%")
+
     if pass_rate >= 0.8:
         print("\n✅ ACCEPTANCE TESTS PASSED")
         print("System meets acceptance criteria for research use")
@@ -1540,7 +2183,7 @@ Examples:
         print("System does not meet all acceptance criteria")
 
     print(f"\nResults saved to: {output_dir}")
-    print("=" * 60)
+    print("=" * 70)
 
     # Exit with appropriate code
     sys.exit(0 if pass_rate >= 0.8 else 1)

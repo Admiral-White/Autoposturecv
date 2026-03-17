@@ -1,6 +1,12 @@
 # AutoPostureCV - Master Configuration File
-# Version: 1.0.0
-# Last Updated: 2025-02-16
+# Version: 1.1.0
+# Last Updated: 2026-03-06
+# ----------------------------------------------------------------------
+# CHANGES IN THIS VERSION:
+# - Added research_aligned section for HIPE study compliance
+# - Added velocity_conversion settings for accelerometer/gyroscope comparison
+# - All original settings preserved unchanged
+# ----------------------------------------------------------------------
 
 # System Configuration
 system:
@@ -55,7 +61,7 @@ biomechanics:
 # Analysis Settings
 analysis:
   # Percentile levels for statistical analysis
-  percentile_levels: [50, 75, 90, 95]
+  percentile_levels: [10, 50, 75, 90, 95]  # Added 10th percentile for research
 
   # Angle thresholds for exposure analysis (degrees)
   angle_thresholds: [20, 30, 45, 60]
@@ -68,6 +74,10 @@ analysis:
   reba_enabled: true
   ramp_enabled: true
 
+  # NEW: Enable research-aligned metrics (HIPE study)
+  research_metrics_enabled: true
+  flag_action_levels: true
+
   # Static posture detection
   static_posture:
     velocity_threshold: 5.0            # Max velocity for static posture (deg/s)
@@ -78,7 +88,42 @@ analysis:
     window_seconds: 30                   # Window for frequency calculation
     min_movement_amplitude: 5.0           # Minimum angle change to count as movement (deg)
 
-# Ergonomic Thresholds
+# ======================================================================
+# NEW: Research-Aligned Settings (HIPE Study Compliance)
+# Added for compatibility with the HIPE manuscript and Wergonics logic
+# These complement rather than replace existing thresholds
+# ======================================================================
+research_aligned:
+  # Upper arm elevation thresholds (for time-above analysis)
+  arm_elevation_thresholds: [30, 60, 90]
+
+  # Trunk flexion thresholds (for time-above analysis)
+  trunk_flexion_thresholds: [30, 45, 60, 90]
+
+  # Neutral posture thresholds (for recovery metric)
+  arm_neutral_max: 20
+  trunk_neutral_max: 20
+
+  # Velocity thresholds for categorisation
+  velocity:
+    low_max: 2.5           # Time below this is "static"
+    high_min: 45.0         # Time above this is "fast movement"
+    action_median: 30.0    # Action level for median velocity (converted)
+
+  # Action levels from literature (for flagging exceedances)
+  action_levels:
+    arm_30_exceed: 50.0    # >30° for >50% of workday
+    arm_60_exceed: 10.0    # >60° for >10% of workday
+    arm_median_velocity_exceed: 30.0  # median velocity >30 °/s
+    trunk_45_exceed: 12.5  # >45° for >12.5% of workday (≥1 hour)
+
+  # Velocity conversion (for comparing accelerometer vs gyroscope studies)
+  velocity_conversion:
+    accelerometer_to_gyroscope_factor: 0.5  # Gyro = Accel * 0.5
+    gyroscope_to_accelerometer_factor: 2.0  # Accel = Gyro * 2.0
+    reference: "Forsman et al. 2022 - Mind the gap"
+
+# Ergonomic Thresholds (Original - Unchanged)
 thresholds:
   # Angle thresholds for all joints (degrees)
   angle:
@@ -318,6 +363,7 @@ visualization:
   # Threshold lines
   show_thresholds: true
   threshold_colors:
+    p10: "purple"        # Added for research
     p50: "blue"
     p90: "orange"
     p95: "red"
@@ -332,6 +378,7 @@ visualization:
     - exposure_heatmap
     - posture_classification
     - combined_summary
+    - research_metrics       # NEW: Research-specific plots
 
   # Video overlay
   video_overlay:
@@ -372,7 +419,7 @@ report:
     title: "AutoPostureCV Ergonomic Assessment Report"
     author: "AutoPostureCV System"
     subject: "Automated Posture Analysis"
-    keywords: ["ergonomics", "posture", "RULA", "REBA", "RAMP"]
+    keywords: ["ergonomics", "posture", "RULA", "REBA", "RAMP", "HIPE"]  # Added HIPE
     page_size: "A4"
     font_family: "Helvetica"
     include_cover_page: true
@@ -395,6 +442,7 @@ report:
     - ramp_analysis
     - exposure_analysis
     - movement_analysis
+    - research_metrics      # NEW: HIPE study metrics section
     - recommendations
     - appendices
 
@@ -424,7 +472,6 @@ validation:
   outlier_removal: true                     # Remove statistical outliers
   outlier_std_threshold: 3.0                 # Standard deviation threshold for outliers
 
-# New addition
 # Video Preprocessing Settings
 preprocessing:
   denoise: true

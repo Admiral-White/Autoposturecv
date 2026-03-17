@@ -1,6 +1,20 @@
 """
 Unit tests for ergonomics module.
 Tests RULA, REBA, RAMP assessments and ErgonomicAnalyzer.
+
+Version: 1.1.0
+Last Updated: 2026-03-07
+
+CHANGES IN THIS VERSION:
+- Added tests for ResearchExposureAnalyzer class
+- Added tests for arm elevation threshold calculations
+- Added tests for trunk flexion threshold calculations
+- Added tests for velocity category distributions
+- Added tests for neutral recovery metrics
+- Added tests for action level flag checking
+- Added tests for P10 percentile support
+- Enhanced integration tests with research metrics
+- All original functionality preserved unchanged
 """
 
 import unittest
@@ -16,10 +30,19 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')
 
 from src.ergonomics import (
     RiskAssessor, RULAAssessor, REBAAssessor,
-    RAMPAssessor, ErgonomicAnalyzer
+    RAMPAssessor, ErgonomicAnalyzer, ResearchExposureAnalyzer
 )
 from src.constants import (
-    ANGLE_THRESHOLDS, RULA_SCORING, REBA_SCORING, RAMP_THRESHOLDS
+    ANGLE_THRESHOLDS, RULA_SCORING, REBA_SCORING, RAMP_THRESHOLDS,
+    # NEW: Import research constants
+    ARM_ELEVATION_THRESHOLDS,
+    TRUNK_FLEXION_THRESHOLDS,
+    ARM_NEUTRAL_MAX,
+    TRUNK_NEUTRAL_MAX,
+    VELOCITY_LOW_MAX,
+    VELOCITY_HIGH_MIN,
+    VELOCITY_ACTION_MEDIAN,
+    ACTION_LEVELS
 )
 
 
@@ -379,6 +402,157 @@ class TestRAMPAssessor(unittest.TestCase):
         self.assertLessEqual(result['ramp_score'], 5)
 
 
+# ======================================================================
+# NEW: ResearchExposureAnalyzer tests
+# ======================================================================
+
+class TestResearchExposureAnalyzer(unittest.TestCase):
+    """Test cases for ResearchExposureAnalyzer class."""
+
+    def setUp(self):
+        """Set up test fixtures."""
+        self.config = {'system': {'fps': 30}}
+        self.analyzer = ResearchExposureAnalyzer(self.config)
+
+    def test_initialization(self):
+        """Test analyzer initialization."""
+        self.assertEqual(self.analyzer.arm_elevation_thresholds, ARM_ELEVATION_THRESHOLDS)
+        self.assertEqual(self.analyzer.trunk_flexion_thresholds, TRUNK_FLEXION_THRESHOLDS)
+        self.assertEqual(self.analyzer.velocity_low_max, VELOCITY_LOW_MAX)
+        self.assertEqual(self.analyzer.velocity_high_min, VELOCITY_HIGH_MIN)
+
+    def test_time_above_thresholds(self):
+        """Test time above threshold calculation."""
+        # Create test data
+        np.random.seed(42)
+        angles = pd.Series(np.concatenate([
+            np.ones(40) * 20,   # 40% below 30
+            np.ones(35) * 45,   # 35% between 30-60
+            np.ones(25) * 75    # 25% above 60
+        ]))
+
+        results = self.analyzer.calculate_time_above_thresholds(
+            angles, [30, 60, 90]
+        )
+
+        self.assertAlmostEqual(results[30], 60.0, delta=2.0)  # 35% + 25%
+        self.assertAlmostEqual(results[60], 25.0, delta=2.0)  # 25%
+        self.assertEqual(results[90], 0.0)
+
+    def test_percentile_calculation(self):
+        """Test percentile calculation including P10."""
+        np.random.seed(42)
+        angles = pd.Series(np.random.normal(45, 15, 1000))
+
+        percentiles = self.analyzer.calculate_angle_percentiles(
+            angles, [10, 50, 90]
+        )
+
+        self.assertIn(10, percentiles)
+        self.assertIn(50, percentiles)
+        self.assertIn(90, percentiles)
+
+        # Check order
+        self.assertLess(percentiles[10], percentiles[50])
+        self.assertLess(percentiles[50], percentiles[90])
+
+    def test_velocity_categories(self):
+        """Test velocity category calculation."""
+        velocities = pd.Series(np.concatenate([
+            np.ones(30) * 1.0,   # 30% low
+            np.ones(40) * 20.0,  # 40% medium
+            np.ones(30) * 50.0   # 30% high
+        ]))
+
+        categories = self.analyzer.calculate_velocity_categories(velocities)
+
+        self.assertAlmostEqual(categories['low'], 30.0, delta=2.0)
+        self.assertAlmostEqual(categories['medium'], 40.0, delta=2.0)
+        self.assertAlmostEqual(categories['high'], 30.0, delta=2.0)
+
+    def test_neutral_recovery_frequency(self):
+        """Test neutral recovery frequency calculation."""
+        # 10 seconds at 30 fps
+        fps = 30
+        neutral_max = 20
+
+        # Pattern: neutral (3s), non-neutral (4s), neutral (3s)
+        angles = np.concatenate([
+            np.ones(3 * fps) * 15,   # 90 frames neutral
+            np.ones(4 * fps) * 45,   # 120 frames non-neutral
+            np.ones(3 * fps) * 10    # 90 frames neutral
+        ])
+
+        angle_series = pd.Series(angles)
+
+        recovery = self.analyzer.calculate_neutral_recovery_frequency(
+            angle_series, neutral_max, min_duration_seconds=2.0, fps=fps
+        )
+
+        self.assertEqual(recovery['num_recovery_periods'], 2)
+        self.assertAlmostEqual(recovery['total_recovery_time'], 6.0, places=1)
+
+    def test_action_level_checking(self):
+        """Test action level flag checking."""
+        metrics = {
+            'arm_time_above_30': 55.0,   # Exceed ( >50)
+            'arm_time_above_60': 5.0,    # OK (<10)
+            'arm_median_velocity': 35.0, # Exceed (>30)
+            'trunk_time_above_45': 15.0  # Exceed (>12.5)
+        }
+
+        flags = self.analyzer.check_action_levels(metrics)
+
+        self.assertTrue(flags['arm_30_exceeded'])
+        self.assertFalse(flags['arm_60_exceeded'])
+        self.assertTrue(flags['arm_velocity_exceeded'])
+        self.assertTrue(flags['trunk_45_exceeded'])
+
+    def test_joint_exposure_analysis(self):
+        """Test complete joint exposure analysis."""
+        # Create test DataFrame with research-relevant angles
+        np.random.seed(42)
+        n_frames = 500
+
+        # Mix of arm elevations
+        arm_angles = np.concatenate([
+            np.random.uniform(10, 25, int(n_frames * 0.4)),  # 40% low
+            np.random.uniform(35, 55, int(n_frames * 0.35)), # 35% medium
+            np.random.uniform(65, 85, int(n_frames * 0.25))  # 25% high
+        ])
+        np.random.shuffle(arm_angles)
+
+        # Mix of trunk flexions
+        trunk_angles = np.concatenate([
+            np.random.uniform(10, 25, int(n_frames * 0.5)),  # 50% low
+            np.random.uniform(35, 40, int(n_frames * 0.3)),  # 30% medium
+            np.random.uniform(50, 55, int(n_frames * 0.2))   # 20% high
+        ])
+        np.random.shuffle(trunk_angles)
+
+        df = pd.DataFrame({
+            'upper_arms_angle': arm_angles,
+            'trunk_angle': trunk_angles
+        })
+
+        results = self.analyzer.analyze_joint_exposure(df)
+
+        self.assertIn('arm_elevation', results)
+        self.assertIn('trunk_flexion', results)
+        self.assertIn('action_level_flags', results)
+        self.assertIn('summary', results)
+
+        # Verify arm elevation thresholds
+        arm_data = results['arm_elevation']['upper_arms_angle']
+        self.assertIn(30, arm_data)
+        self.assertIn(60, arm_data)
+        self.assertIn(90, arm_data)
+
+        # Verify approximate percentages
+        self.assertAlmostEqual(arm_data[30], 60.0, delta=5.0)  # 35% + 25%
+        self.assertAlmostEqual(arm_data[60], 25.0, delta=5.0)  # 25%
+
+
 class TestErgonomicAnalyzer(unittest.TestCase):
     """Test cases for ErgonomicAnalyzer class."""
 
@@ -391,6 +565,7 @@ class TestErgonomicAnalyzer(unittest.TestCase):
                 'rula_enabled': True,
                 'reba_enabled': True,
                 'ramp_enabled': True,
+                'research_metrics_enabled': True,  # NEW: Enable research metrics
                 'static_posture': {
                     'velocity_threshold': 5.0,
                     'min_duration': 2.0
@@ -428,10 +603,11 @@ class TestErgonomicAnalyzer(unittest.TestCase):
         self.assertIsNotNone(self.analyzer.rula_assessor)
         self.assertIsNotNone(self.analyzer.reba_assessor)
         self.assertIsNotNone(self.analyzer.ramp_assessor)
+        self.assertIsNotNone(self.analyzer.research_analyzer)  # NEW
         self.assertEqual(len(self.analyzer.percentile_levels), 4)
 
-    def test_analyze_angles_data(self):
-        """Test complete analysis pipeline."""
+    def test_analyze_angles_data_with_research(self):
+        """Test complete analysis pipeline including research metrics."""
         results = self.analyzer.analyze_angles_data(self.test_df)
 
         # Check main sections
@@ -445,8 +621,29 @@ class TestErgonomicAnalyzer(unittest.TestCase):
         self.assertIn('rula_analysis', results)
         self.assertIn('reba_analysis', results)
         self.assertIn('ramp_analysis', results)
+
+        # NEW: Check research analysis section
+        self.assertIn('research_analysis', results)
+
+        # Check research subsections
+        research = results['research_analysis']
+        self.assertIn('arm_elevation', research)
+        self.assertIn('action_level_flags', research)
+
+        # Check recommendations
         self.assertIn('recommendations', results)
         self.assertIn('overall_risk_score', results)
+
+    def test_research_metrics_in_metadata(self):
+        """Test that research metrics are included in metadata."""
+        results = self.analyzer.analyze_angles_data(self.test_df)
+
+        self.assertIn('metadata', results)
+        self.assertTrue(results['metadata'].get('research_metrics_enabled', False))
+
+        # Check action level flags in metadata
+        if 'action_levels_exceeded' in results['metadata']:
+            self.assertIsInstance(results['metadata']['action_levels_exceeded'], dict)
 
     def test_posture_classification(self):
         """Test posture classification."""
@@ -523,7 +720,8 @@ class TestErgonomicIntegration(unittest.TestCase):
             'analysis': {
                 'rula_enabled': True,
                 'reba_enabled': True,
-                'ramp_enabled': True
+                'ramp_enabled': True,
+                'research_metrics_enabled': True  # NEW: Enable research metrics
             }
         }
         self.analyzer = ErgonomicAnalyzer(self.config)
@@ -568,11 +766,19 @@ class TestErgonomicIntegration(unittest.TestCase):
             'metadata', 'posture_classification', 'exposure_analysis',
             'movement_analysis', 'risk_summary', 'time_series_stats',
             'static_posture_analysis', 'rula_analysis', 'reba_analysis',
-            'ramp_analysis', 'recommendations', 'overall_risk_score'
+            'ramp_analysis', 'research_analysis',  # NEW: Research section
+            'recommendations', 'overall_risk_score'
         ]
 
         for section in expected_sections:
             self.assertIn(section, results, f"Missing section: {section}")
+
+        # Verify research section content
+        if 'research_analysis' in results:
+            research = results['research_analysis']
+            self.assertIn('arm_elevation', research)
+            self.assertIn('trunk_flexion', research)
+            self.assertIn('action_level_flags', research)
 
         # Verify joint coverage
         if 'risk_summary' in results:

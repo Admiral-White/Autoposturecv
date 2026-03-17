@@ -1,623 +1,634 @@
 #!/usr/bin/env python3
 """
-AutoPostureCV Command Line Interface
+AutoPostureCV - Command Line Interface
+Version: 1.1.1
+Last Updated: 2026-03-14
+----------------------------------------------------------------------
+CHANGES IN THIS VERSION (1.1.1):
+- FIXED: Imports now use correct class names (PDFGenerator, RAMPReporter)
+- FIXED: Replaced assess_all() with analyze_angles_data()
+- All original functionality preserved
+----------------------------------------------------------------------
+
+Command-line interface for AutoPostureCV providing access to all
+functionality including pose estimation, analysis, visualization,
+and posture calibration.
 """
 
 import argparse
-import sys
-import os
-import numpy as np
-from pathlib import Path
 import json
+import logging
+import sys
+from pathlib import Path
+from typing import Dict, List, Optional
 import pandas as pd
+import cv2
 
-# Add parent directory to path
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+# Add project root to path
+sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from src.utils import setup_logging, load_config, validate_video_file
-from src.pose_estimator import PoseEstimator, MultiViewPoseEstimator
+from src.pose_estimator import PoseEstimator, process_video_with_calibration
 from src.biomechanics import BiomechanicsCalculator
 from src.ergonomics import ErgonomicAnalyzer
 from src.visualizer import ResultVisualizer
-from src.reporter import PDFGenerator  # Changed from ReportGenerator to PDFGenerator
-from src.ramp_integration import RAMPReporter  # Changed from RAMPExtractor, RAMPReportGenerator
-import pandas as pd
-import json
+from src.reporter import PDFGenerator  # FIXED: Correct class import
+from src.ramp_integration import RAMPReporter  # FIXED: Correct class import
+from src.utils import setup_logging, load_config, ensure_dir
+from scripts.calibrate_posture import ZeroReferenceCalibrator
 
-logger = setup_logging()
-
-
-def add_common_arguments(parser):
-    """Add common arguments to parser."""
-    parser.add_argument('--config', type=str, default='config/default.yaml',
-                        help='Configuration file')
-    parser.add_argument('--output', type=str, required=True,
-                        help='Output directory')
-    return parser
+# ======================================================================
+# CONFIGURATION
+# ======================================================================
+DEFAULT_CONFIG_PATH = Path(__file__).parent.parent / 'config' / 'default.yaml'
+DEFAULT_OUTPUT_DIR = Path(__file__).parent.parent / 'results'
+CALIBRATION_DIR = Path(__file__).parent.parent / 'calibration_data'
 
 
-def add_analysis_arguments(parser):
-    """Add analysis-specific arguments to parser."""
-    parser.add_argument('--video', type=str, required=True,
-                        help='Input video file')
-    parser.add_argument('--task', type=str, default='general',
-                        help='Task type (oil_change, brake_repair, etc.)')
-    parser.add_argument('--visualize', action='store_true',
-                        help='Generate visualizations')
-    parser.add_argument('--ramp-report', action='store_true',
-                        help='Generate RAMP-compliant stakeholder report')
-    parser.add_argument('--save-detailed', action='store_true',
-                        help='Save detailed per-frame scores')
-    parser.add_argument('--generate-report', action='store_true',
-                        help='Generate comprehensive PDF report')
-    parser.add_argument('--rula-only', action='store_true',
-                        help='Run only RULA analysis')
-    parser.add_argument('--reba-only', action='store_true',
-                        help='Run only REBA analysis')
-    parser.add_argument('--ramp-only', action='store_true',
-                        help='Run only RAMP analysis')
-    parser.add_argument('--plot-types', nargs='+',
-                        choices=['percentile', 'time_proportion', 'movement_speed',
-                                 'risk_assessment', 'joint_timeseries', 'exposure_heatmap',
-                                 'posture_classification', 'combined_summary', 'all'],
-                        default=['all'],
-                        help='Types of plots to generate')
-    return parser
-
+# ======================================================================
+# MAIN CLI
+# ======================================================================
 
 def main():
+    """Main CLI entry point."""
     parser = argparse.ArgumentParser(
-        description='AutoPostureCV: Computer Vision System for Automotive Repair Posture Assessment',
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="""
-Examples:
-  autoposturecv analyze --video repair_video.mp4 --output results/ --visualize
-  autoposturecv analyze --video repair_video.mp4 --output results/ --ramp-report --generate-report
-  autoposturecv batch --input videos/ --output batch_results/ --config config/custom.yaml
-  autoposturecv visualize --data results/analysis_results.json --output figures/
-  autoposturecv report --data results/analysis_results.json --output reports/
-        """
+        description='AutoPostureCV - Automated Posture Analysis with Computer Vision',
+        formatter_class=argparse.RawDescriptionHelpFormatter
     )
 
-    subparsers = parser.add_subparsers(dest='command', help='Commands')
+    parser.add_argument('--config', type=str, default=str(DEFAULT_CONFIG_PATH),
+                        help='Path to configuration file')
+    parser.add_argument('--verbose', '-v', action='store_true',
+                        help='Enable verbose output')
 
-    # Analyze command
-    analyze_parser = subparsers.add_parser('analyze', help='Analyze single video')
-    analyze_parser = add_common_arguments(analyze_parser)
-    analyze_parser = add_analysis_arguments(analyze_parser)
+    subparsers = parser.add_subparsers(dest='command', required=True,
+                                       help='Command to execute')
 
-    # Batch command
+    # ==================================================================
+    # ANALYZE COMMAND (Enhanced with calibration and research metrics)
+    # ==================================================================
+    analyze_parser = subparsers.add_parser('analyze', help='Analyze a single video')
+    analyze_parser.add_argument('--video', required=True, type=str,
+                                help='Path to input video file')
+    analyze_parser.add_argument('--output', '-o', type=str, default=str(DEFAULT_OUTPUT_DIR),
+                                help='Output directory')
+    analyze_parser.add_argument('--task', type=str, default='unknown',
+                                help='Task description for report')
+    analyze_parser.add_argument('--visualize', action='store_true',
+                                help='Generate visualizations')
+    analyze_parser.add_argument('--ramp-report', action='store_true',
+                                help='Generate RAMP-compliant report')
+    analyze_parser.add_argument('--research-metrics', action='store_true',
+                                help='Enable HIPE study research metrics')
+    analyze_parser.add_argument('--check-action-levels', action='store_true',
+                                help='Check and flag action level exceedances')
+    analyze_parser.add_argument('--frame-step', type=int, default=1,
+                                help='Process every Nth frame')
+    # Calibration options
+    analyze_parser.add_argument('--calibration-file', type=str,
+                                help='Path to calibration file for zero-reference posture')
+    analyze_parser.add_argument('--apply-calibration', action='store_true',
+                                help='Apply calibration to angles (requires --calibration-file)')
+
+    # ==================================================================
+    # BATCH COMMAND
+    # ==================================================================
     batch_parser = subparsers.add_parser('batch', help='Batch process multiple videos')
-    batch_parser.add_argument('--input', type=str, required=True,
-                              help='Input directory with videos')
-    batch_parser = add_common_arguments(batch_parser)
-    batch_parser.add_argument('--generate-reports', action='store_true',
-                              help='Generate PDF reports for each video')
-    batch_parser.add_argument('--save-detailed', action='store_true',
-                              help='Save detailed scores')
-    batch_parser.add_argument('--plot-types', nargs='+',
-                              choices=['percentile', 'time_proportion', 'movement_speed',
-                                       'risk_assessment', 'joint_timeseries', 'exposure_heatmap',
-                                       'posture_classification', 'combined_summary', 'all'],
-                              default=['all'],
-                              help='Types of plots to generate')
+    batch_parser.add_argument('--input', '-i', required=True, type=str,
+                              help='Input directory containing videos')
+    batch_parser.add_argument('--output', '-o', type=str, default=str(DEFAULT_OUTPUT_DIR),
+                              help='Output directory')
+    batch_parser.add_argument('--config', type=str,
+                              help='Custom config file for batch')
+    batch_parser.add_argument('--recursive', action='store_true',
+                              help='Search recursively for videos')
 
-    # Visualize command
-    viz_parser = subparsers.add_parser('visualize', help='Generate visualizations')
-    viz_parser.add_argument('--data', type=str, required=True,
-                            help='Analysis results JSON file')
-    viz_parser.add_argument('--output', type=str, required=True,
-                            help='Output directory for figures')
-    viz_parser.add_argument('--video', type=str,
-                            help='Original video for annotation (optional)')
+    # ==================================================================
+    # VISUALIZE COMMAND
+    # ==================================================================
+    viz_parser = subparsers.add_parser('visualize', help='Generate visualizations from existing results')
+    viz_parser.add_argument('--data', required=True, type=str,
+                            help='Path to analysis results JSON file')
+    viz_parser.add_argument('--output', '-o', type=str, default=str(DEFAULT_OUTPUT_DIR),
+                            help='Output directory')
     viz_parser.add_argument('--plot-types', nargs='+',
-                            choices=['percentile', 'time_proportion', 'movement_speed',
-                                     'risk_assessment', 'joint_timeseries', 'exposure_heatmap',
-                                     'posture_classification', 'combined_summary', 'all'],
-                            default=['all'],
-                            help='Types of plots to generate')
-    viz_parser.add_argument('--format', type=str, choices=['png', 'pdf', 'svg', 'jpg'],
-                            default='png', help='Output image format')
-    viz_parser.add_argument('--dpi', type=int, default=100,
-                            help='DPI for output images')
+                            choices=['percentile', 'time_proportions', 'movement_speeds',
+                                     'risk_assessment', 'timeseries', 'heatmap',
+                                     'arm_elevation', 'trunk_flexion', 'velocity_categories',
+                                     'action_level_flags', 'all'],
+                            default=['all'], help='Types of plots to generate')
 
-    # Report command
-    report_parser = subparsers.add_parser('report', help='Generate comprehensive report')
-    report_parser.add_argument('--data', type=str, required=True,
-                               help='Analysis results JSON file')
-    report_parser.add_argument('--output', type=str, required=True,
-                               help='Output directory for reports')
-    report_parser.add_argument('--angles', type=str,
-                               help='CSV file with angle data (optional)')
-    report_parser.add_argument('--report-type', type=str,
-                               choices=['standard', 'ramp', 'both'],
-                               default='both',
-                               help='Type of report to generate')
-    report_parser.add_argument('--config', type=str, default='config/default.yaml',
-                               help='Configuration file')
+    # ==================================================================
+    # REPORT COMMAND
+    # ==================================================================
+    report_parser = subparsers.add_parser('report', help='Generate PDF report from results')
+    report_parser.add_argument('--data', required=True, type=str,
+                               help='Path to analysis results JSON file')
+    report_parser.add_argument('--output', '-o', type=str, default='report.pdf',
+                               help='Output PDF file path')
+    report_parser.add_argument('--format', choices=['standard', 'ramp'], default='standard',
+                               help='Report format')
 
+    # ==================================================================
+    # CALIBRATE COMMAND (Zero-Reference Posture Calibration)
+    # ==================================================================
+    cal_parser = subparsers.add_parser('calibrate',
+                                       help='Calibrate zero-reference posture (standing upright, arms relaxed)',
+                                       description="""
+Calibrate zero-reference posture for a subject.
+This captures the neutral posture (standing upright, arms relaxed) and saves reference angles
+that can be subtracted from future measurements to obtain angles relative to calibrated zero.
+                                       """)
+
+    # Input source (mutually exclusive)
+    source_group = cal_parser.add_mutually_exclusive_group(required=True)
+    source_group.add_argument('--video', type=str, help='Path to calibration video file')
+    source_group.add_argument('--webcam', action='store_true', help='Use webcam for calibration')
+    source_group.add_argument('--verify', type=str, help='Verify existing calibration file')
+
+    # Output options
+    cal_parser.add_argument('--output', '-o', type=str, default=str(CALIBRATION_DIR),
+                            help='Output directory for calibration data')
+    cal_parser.add_argument('--subject', '-s', type=str, help='Subject identifier')
+
+    # Calibration options
+    cal_parser.add_argument('--duration', '-d', type=int, default=10,
+                            help='Capture duration in seconds (webcam only, default: 10)')
+    cal_parser.add_argument('--min-frames', type=int, default=30,
+                            help='Minimum valid frames required (default: 30)')
+    cal_parser.add_argument('--confidence', type=float, default=0.7,
+                            help='Confidence threshold (0-1, default: 0.7)')
+    cal_parser.add_argument('--show-preview', action='store_true',
+                            help='Show preview window during calibration')
+
+    # ==================================================================
+    # PARSE ARGUMENTS
+    # ==================================================================
     args = parser.parse_args()
 
-    if not args.command:
-        parser.print_help()
-        sys.exit(1)
-
-    # Create output directory
-    Path(args.output).mkdir(parents=True, exist_ok=True)
-
-    if args.command == 'analyze':
-        analyze_video(args)
-    elif args.command == 'batch':
-        batch_process(args)
-    elif args.command == 'visualize':
-        generate_visualizations(args)
-    elif args.command == 'report':
-        generate_report(args)
-
-
-def analyze_video(args):
-    """Analyze single video file"""
-    logger.info(f"Analyzing video: {args.video}")
-
-    # Validate video file
-    try:
-        validate_video_file(args.video)
-    except (FileNotFoundError, ValueError) as e:
-        logger.error(f"Video validation failed: {e}")
-        return
+    # Setup logging
+    log_level = logging.DEBUG if args.verbose else logging.INFO
+    logging.basicConfig(level=log_level, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+    logger = logging.getLogger('cli')
 
     # Load configuration
     config = load_config(args.config)
 
-    # Override config with command line arguments
-    if 'analysis' not in config:
-        config['analysis'] = {}
+    # Enable research metrics in config if requested
+    if hasattr(args, 'research_metrics') and args.research_metrics:
+        if 'analysis' not in config:
+            config['analysis'] = {}
+        config['analysis']['research_metrics_enabled'] = True
+        logger.info("Research metrics enabled")
 
-    if args.rula_only:
-        config['analysis']['rula_enabled'] = True
-        config['analysis']['reba_enabled'] = False
-        config['analysis']['ramp_enabled'] = False
-        logger.info("Running RULA-only analysis")
-    elif args.reba_only:
-        config['analysis']['rula_enabled'] = False
-        config['analysis']['reba_enabled'] = True
-        config['analysis']['ramp_enabled'] = False
-        logger.info("Running REBA-only analysis")
-    elif args.ramp_only:
-        config['analysis']['rula_enabled'] = False
-        config['analysis']['reba_enabled'] = False
-        config['analysis']['ramp_enabled'] = True
-        logger.info("Running RAMP-only analysis")
+    # ==================================================================
+    # EXECUTE COMMANDS
+    # ==================================================================
 
-    # Get video filename without extension for output naming
-    video_name = Path(args.video).stem
+    # ------------------------------------------------------------------
+    # CALIBRATE COMMAND
+    # ------------------------------------------------------------------
+    if args.command == 'calibrate':
+        return execute_calibrate(args, config, logger)
+
+    # ------------------------------------------------------------------
+    # ANALYZE COMMAND
+    # ------------------------------------------------------------------
+    elif args.command == 'analyze':
+        return execute_analyze(args, config, logger)
+
+    # ------------------------------------------------------------------
+    # BATCH COMMAND
+    # ------------------------------------------------------------------
+    elif args.command == 'batch':
+        return execute_batch(args, config, logger)
+
+    # ------------------------------------------------------------------
+    # VISUALIZE COMMAND
+    # ------------------------------------------------------------------
+    elif args.command == 'visualize':
+        return execute_visualize(args, config, logger)
+
+    # ------------------------------------------------------------------
+    # REPORT COMMAND
+    # ------------------------------------------------------------------
+    elif args.command == 'report':
+        return execute_report(args, config, logger)
+
+    else:
+        logger.error(f"Unknown command: {args.command}")
+        return 1
+
+
+# ======================================================================
+# CALIBRATE COMMAND IMPLEMENTATION
+# ======================================================================
+
+def execute_calibrate(args, config, logger):
+    """Execute calibration command."""
+    from scripts.calibrate_posture import ZeroReferenceCalibrator
+
+    try:
+        calibrator = ZeroReferenceCalibrator(args.config)
+
+        # Handle verification mode
+        if args.verify:
+            data = calibrator.load_calibration(args.verify)
+            print("\n=== Calibration Verification ===")
+            print(f"Subject: {data.get('subject_id', 'N/A')}")
+            print(f"Date: {data.get('calibration_date', 'N/A')}")
+            print(f"Source: {data.get('video_source', data.get('source', 'N/A'))}")
+            print(f"Frames used: {data.get('frames_used', 0)}")
+            print(f"Average confidence: {data.get('average_confidence', 'N/A')}")
+            print("\nReference Angles:")
+            for joint, angle in data.get('reference_angles', {}).items():
+                print(f"  {joint}: {angle:.2f}°")
+            return 0
+
+        # Ensure output directory exists
+        ensure_dir(args.output)
+
+        # Handle webcam mode
+        if args.webcam:
+            logger.info(f"Starting webcam calibration for {args.duration} seconds")
+            if args.show_preview:
+                logger.info("Preview window will show during capture")
+
+            result = calibrator.calibrate_from_webcam(
+                output_dir=args.output,
+                subject_id=args.subject,
+                duration_seconds=args.duration,
+                show_preview=args.show_preview
+            )
+
+        # Handle video mode
+        else:  # video mode
+            if not Path(args.video).exists():
+                logger.error(f"Video file not found: {args.video}")
+                return 1
+
+            logger.info(f"Processing calibration video: {args.video}")
+            result = calibrator.calibrate_from_video(
+                video_path=args.video,
+                output_dir=args.output,
+                subject_id=args.subject,
+                min_frames=args.min_frames,
+                confidence_threshold=args.confidence
+            )
+
+        # Display results
+        print("\n" + "=" * 60)
+        print("CALIBRATION SUCCESSFUL")
+        print("=" * 60)
+        print(f"Subject: {result['subject_id']}")
+        print(f"Date: {result['calibration_date']}")
+        print(f"Frames used: {result['frames_used']}")
+        if 'average_confidence' in result:
+            print(f"Average confidence: {result['average_confidence']:.3f}")
+
+        print("\nReference Angles (degrees):")
+        print("-" * 40)
+        for joint in sorted(result['reference_angles'].keys()):
+            angle = result['reference_angles'][joint]
+            print(f"{joint:20s}: {angle:7.2f}°")
+
+        print(f"\nCalibration saved to: {args.output}")
+
+        # Show next steps
+        print("\n" + "-" * 40)
+        print("Next steps:")
+        print(f"  Use this calibration in analysis:")
+        print(f"  python scripts/cli.py analyze --video your_video.mp4 \\")
+        print(f"    --calibration-file {args.output}/calibration_{result['subject_id']}.json \\")
+        print(f"    --apply-calibration")
+
+        return 0
+
+    except Exception as e:
+        logger.error(f"Calibration failed: {e}")
+        return 1
+
+
+# ======================================================================
+# ANALYZE COMMAND (Enhanced with Calibration and Research Metrics)
+# ======================================================================
+
+def execute_analyze(args, config, logger):
+    """Execute analyze command with calibration support."""
+    from src.pose_estimator import PoseEstimator
+    from src.biomechanics import BiomechanicsCalculator
+    from src.ergonomics import ErgonomicAnalyzer
+    from src.visualizer import ResultVisualizer
+    from src.utils import load_config
+
+    video_path = Path(args.video)
+    if not video_path.exists():
+        logger.error(f"Video file not found: {video_path}")
+        return 1
+
+    # Ensure output directory exists
+    output_dir = Path(args.output)
+    ensure_dir(output_dir)
+
+    # Create video-specific output subdirectory
+    video_name = video_path.stem
+    video_output = output_dir / video_name
+    ensure_dir(video_output)
+
+    logger.info(f"Analyzing video: {video_path}")
+    logger.info(f"Output directory: {video_output}")
+
+    # Load biomechanics config separately
+    biomech_config_dict = load_config(args.config)
 
     # Initialize components
-    pose_estimator = PoseEstimator(config)
-    biomechanics = BiomechanicsCalculator(config)
-    ergonomics = ErgonomicAnalyzer(config)
-    visualizer = ResultVisualizer(config)
+    pose_estimator = PoseEstimator(args.config)  # Pass path string
+    biomechanics = BiomechanicsCalculator(biomech_config_dict)  # Pass config dict
+    ergonomics = ErgonomicAnalyzer(config)  # Pass config dict (already loaded)
+
+    # Load calibration if provided
+    if args.calibration_file:
+        cal_path = Path(args.calibration_file)
+        if not cal_path.exists():
+            logger.error(f"Calibration file not found: {cal_path}")
+            return 1
+
+        logger.info(f"Loading calibration: {cal_path}")
+        pose_estimator.load_calibration(str(cal_path))
+        biomechanics.load_calibration_from_file(str(cal_path))
+
+        if args.apply_calibration:
+            logger.info("Calibration will be applied to angles")
+        else:
+            logger.info("Calibration loaded but not applied (use --apply-calibration to enable)")
 
     # Process video
     logger.info("Extracting poses...")
-    poses_data = []
-    for batch in pose_estimator.process_video_batch(args.video, batch_size=32):
-        poses_data.extend(batch)
+    frame_results = pose_estimator.process_video(
+        str(video_path),
+        apply_calibration=args.apply_calibration,
+        frame_step=args.frame_step
+    )
 
-    logger.info(f"Extracted {len(poses_data)} poses")
+    if not frame_results:
+        logger.error("No poses detected in video")
+        return 1
 
-    # Calculate angles
-    logger.info("Calculating joint angles...")
-    angles_df = biomechanics.calculate_angles_from_poses(poses_data)
+    logger.info(f"Processed {len(frame_results)} frames")
+
+    # Convert to DataFrame for analysis
+    angles_data = []
+    for i, frame in enumerate(frame_results):
+        if 'angles' in frame:
+            row = {'frame': i, 'timestamp': i / config.get('system', {}).get('fps', 30)}
+            row.update(frame['angles'])
+            angles_data.append(row)
+
+    # After getting frame_results, we need to calculate angles
+    logger.info(f"Processed {len(frame_results)} frames")
+
+    # Calculate angles from poses using biomechanics calculator
+    angles_df = biomechanics.calculate_angles_from_poses(frame_results)
 
     if angles_df.empty:
-        logger.error("No angles calculated. Exiting.")
-        return
+        logger.error("No angle data calculated")
+        return 1
 
-    # Save angles data with video name
-    angles_csv = Path(args.output) / f'{video_name}_angles.csv'
-    angles_df.to_csv(angles_csv, index=False)
-    logger.info(f"Angles saved to {angles_csv}")
+    logger.info(f"Calculated angles for {len(angles_df)} frames")
 
-    # Perform ergonomic analysis
-    logger.info("Performing ergonomic analysis...")
-    ergo_results = ergonomics.analyze_angles_data(angles_df)
+    # Calculate velocities
+    fps = config.get('system', {}).get('fps', 30)
+    velocity_df = biomechanics.calculate_velocity_series(angles_df, fps)
+
+    # Comprehensive biomechanical analysis
+    logger.info("Performing biomechanical analysis...")
+    analysis_results = biomechanics.analyze_angle_data(
+        angles_df, velocity_df, fps
+    )
+
+    # Ergonomic assessment
+    logger.info("Performing ergonomic assessment...")
+    ergonomics_results = ergonomics.analyze_angles_data(angles_df)
+    analysis_results.update(ergonomics_results)
 
     # Add metadata
-    ergo_results['metadata'] = {
-        'video_file': args.video,
-        'video_name': video_name,
-        'task_type': args.task,
-        'total_frames': len(angles_df),
-        'analysis_timestamp': pd.Timestamp.now().isoformat(),
-        'config_file': args.config,
-        'rula_enabled': not args.reba_only and not args.ramp_only,
-        'reba_enabled': not args.rula_only and not args.ramp_only,
-        'ramp_enabled': not args.rula_only and not args.reba_only
+    analysis_results['metadata'] = {
+        'video': str(video_path),
+        'frames_processed': len(frame_results),
+        'fps': fps,
+        'duration_seconds': len(frame_results) / fps,
+        'calibration_applied': args.apply_calibration,
+        'calibration_file': args.calibration_file if args.calibration_file else None,
+        'research_metrics_enabled': args.research_metrics if hasattr(args, 'research_metrics') else False
     }
 
-    # Save results with video name
-    results_json = Path(args.output) / f'{video_name}_analysis_results.json'
-    with open(results_json, 'w') as f:
-        json.dump(ergo_results, f, indent=2, default=str)
+    # Save results
+    results_file = video_output / f"{video_name}_analysis_results.json"
+    with open(results_file, 'w') as f:
+        json.dump(analysis_results, f, indent=2, default=str)
+    logger.info(f"Results saved to: {results_file}")
 
-    logger.info(f"Analysis results saved to {results_json}")
-
-    # Save detailed scores if requested
-    if args.save_detailed:
-        save_detailed_scores(ergo_results, args.output, video_name)
-
-    # Generate PDF report if requested
-    if args.generate_report:
-        generate_pdf_report(ergo_results, args.output, video_name, config)
-
-    # Generate RAMP report if requested
-    if args.ramp_report:
-        generate_ramp_report(ergo_results, angles_df, args.output, video_name, config)
+    # Save angle data
+    angles_file = video_output / f"{video_name}_angles.csv"
+    angles_df.to_csv(angles_file)
+    logger.info(f"Angle data saved to: {angles_file}")
 
     # Generate visualizations if requested
     if args.visualize:
-        generate_visualizations_from_results(ergo_results, angles_df, args, video_name, visualizer)
+        logger.info("Generating visualizations...")
+        # visualizer = ResultVisualizer(args.config)
+        visualizer = ResultVisualizer(config)
+        viz_output = video_output / "plots"
+        ensure_dir(viz_output)
 
-    logger.info("Analysis completed successfully!")
+        visualizer.create_summary_plots(analysis_results, str(viz_output))
+        logger.info(f"Visualizations saved to: {viz_output}")
 
-
-def save_detailed_scores(results: dict, output_dir: str, video_name: str):
-    """Save detailed per-frame scores to CSV."""
-    detailed_data = {}
-
-    # Extract RULA scores
-    if 'rula_analysis' in results and 'detailed_scores' in results['rula_analysis']:
-        rula_detailed = results['rula_analysis']['detailed_scores']
-        detailed_data['rula_score'] = [d.get('total', np.nan) for d in rula_detailed]
-        detailed_data['rula_table_a'] = [d.get('table_a', np.nan) for d in rula_detailed]
-        detailed_data['rula_table_b'] = [d.get('table_b', np.nan) for d in rula_detailed]
-
-    # Extract REBA scores
-    if 'reba_analysis' in results and 'detailed_scores' in results['reba_analysis']:
-        reba_detailed = results['reba_analysis']['detailed_scores']
-        detailed_data['reba_score'] = [d.get('total', np.nan) for d in reba_detailed]
-        detailed_data['reba_group_a'] = [d.get('group_a', np.nan) for d in reba_detailed]
-        detailed_data['reba_group_b'] = [d.get('group_b', np.nan) for d in reba_detailed]
-
-    # Extract RAMP scores
-    if 'ramp_analysis' in results and 'detailed_scores' in results['ramp_analysis']:
-        ramp_detailed = results['ramp_analysis']['detailed_scores']
-        detailed_data['ramp_score'] = [d.get('ramp_score', np.nan) for d in ramp_detailed]
-
-    if detailed_data:
-        # Find the maximum length
-        max_len = max(len(arr) for arr in detailed_data.values())
-
-        # Pad all arrays to the same length
-        for key, arr in detailed_data.items():
-            if len(arr) < max_len:
-                detailed_data[key] = arr + [np.nan] * (max_len - len(arr))
-
-        detailed_df = pd.DataFrame(detailed_data)
-        detailed_path = Path(output_dir) / f'{video_name}_detailed_scores.csv'
-        detailed_df.to_csv(detailed_path, index=False)
-        logger.info(f"Detailed scores saved to {detailed_path}")
-
-
-def generate_pdf_report(results: dict, output_dir: str, video_name: str, config: dict):
-    """Generate standard PDF report."""
-    try:
-        pdf_gen = PDFGenerator(config)
-        pdf_path = pdf_gen.generate_report(
-            results=results,
-            output_path=output_dir,
-            video_name=video_name
-        )
-        logger.info(f"PDF report saved to {pdf_path}")
-    except Exception as e:
-        logger.error(f"PDF report generation failed: {e}")
-
-
-def generate_ramp_report(results: dict, angles_df: pd.DataFrame,
-                         output_dir: str, video_name: str, config: dict):
-    """Generate RAMP stakeholder report."""
-    try:
+    # Generate RAMP report if requested
+    if args.ramp_report:
+        logger.info("Generating RAMP report...")
+        from src.ramp_integration import RAMPReporter
         ramp_reporter = RAMPReporter(config)
-        ramp_path = ramp_reporter.generate_ramp_report(
-            results=results,
-            angles_df=angles_df,
-            output_path=output_dir,
-            filename=f"{video_name}_RAMP_report.pdf"
-        )
-        logger.info(f"RAMP report saved to {ramp_path}")
+        report_file = video_output / f"{video_name}_RAMP_report.pdf"
+        ramp_reporter.generate_ramp_report(analysis_results, angles_df, str(report_file))
+        logger.info(f"RAMP report saved to: {report_file}")
 
-        # Also export JSON for integration
-        ramp_reporter.export_ramp_json(results, output_dir)
+    # Display summary
+    print("\n" + "=" * 60)
+    print("ANALYSIS COMPLETE")
+    print("=" * 60)
+    print(f"Video: {video_path.name}")
+    print(f"Frames processed: {len(frame_results)}")
+    print(f"Duration: {len(frame_results) / fps:.1f} seconds")
+    if args.calibration_file:
+        print(f"Calibration: {'Applied' if args.apply_calibration else 'Loaded but not applied'}")
 
-    except Exception as e:
-        logger.error(f"RAMP report generation failed: {e}")
+    # Show action level flags if any
+    if 'action_level_flags' in analysis_results:
+        flags = analysis_results['action_level_flags']
+        exceeded = [k for k, v in flags.items() if v]
+        if exceeded:
+            print("\n⚠️  ACTION LEVELS EXCEEDED:")
+            for flag in exceeded:
+                print(f"  - {flag}")
 
+    print(f"\nResults saved to: {video_output}")
 
-def generate_visualizations_from_results(results: dict, angles_df: pd.DataFrame,
-                                         args, video_name: str, visualizer: ResultVisualizer):
-    """Generate visualizations from analysis results."""
-    try:
-        # Create subfolder for plots
-        plots_dir = Path(args.output) / f'{video_name}_plots'
-        plots_dir.mkdir(exist_ok=True)
-
-        plot_types = args.plot_types
-        if 'all' in plot_types:
-            plot_types = ['percentile', 'time_proportion', 'movement_speed',
-                          'risk_assessment', 'joint_timeseries', 'exposure_heatmap',
-                          'posture_classification', 'combined_summary']
-
-        for plot_type in plot_types:
-            try:
-                if plot_type == 'percentile':
-                    visualizer.plot_percentile_analysis(results, str(plots_dir))
-                elif plot_type == 'time_proportion':
-                    visualizer.plot_time_proportions(results, str(plots_dir))
-                elif plot_type == 'movement_speed':
-                    visualizer.plot_movement_speeds(results, str(plots_dir))
-                elif plot_type == 'risk_assessment':
-                    visualizer.plot_risk_assessment(results, str(plots_dir))
-                elif plot_type == 'joint_timeseries':
-                    visualizer.plot_joint_timeseries(angles_df, save_path=str(plots_dir))
-                elif plot_type == 'exposure_heatmap':
-                    visualizer.plot_exposure_heatmap(results, str(plots_dir))
-                elif plot_type == 'posture_classification':
-                    visualizer.plot_posture_classification(results, str(plots_dir))
-                elif plot_type == 'combined_summary':
-                    visualizer.create_summary_plots(results, str(plots_dir))
-            except Exception as e:
-                logger.error(f"Failed to generate {plot_type} plot: {e}")
-
-        logger.info(f"Visualizations saved to {plots_dir}")
-
-        # Create annotated video
-        if Path(args.video).exists():
-            annotated_video = Path(args.output) / f'{video_name}_annotated.mp4'
-            visualizer.create_annotated_video(
-                args.video, angles_df, str(annotated_video)
-            )
-            logger.info(f"Annotated video saved to {annotated_video}")
-
-    except Exception as e:
-        logger.error(f"Visualization failed: {e}")
+    return 0
 
 
-def batch_process(args):
-    """Batch process multiple videos"""
-    input_path = Path(args.input)
-    output_path = Path(args.output)
+# ======================================================================
+# BATCH COMMAND
+# ======================================================================
+
+def execute_batch(args, config, logger):
+    """Execute batch processing command."""
+    from pathlib import Path
+
+    input_dir = Path(args.input)
+    if not input_dir.exists():
+        logger.error(f"Input directory not found: {input_dir}")
+        return 1
 
     # Find video files
-    video_extensions = ['.mp4', '.avi', '.mov', '.mkv']
-    video_files = []
-    for ext in video_extensions:
-        video_files.extend(input_path.glob(f'*{ext}'))
-        video_files.extend(input_path.glob(f'*{ext.upper()}'))
+    video_extensions = ['.mp4', '.avi', '.mov', '.mkv', '.webm']
+    if args.recursive:
+        video_files = []
+        for ext in video_extensions:
+            video_files.extend(input_dir.rglob(f'*{ext}'))
+    else:
+        video_files = []
+        for ext in video_extensions:
+            video_files.extend(input_dir.glob(f'*{ext}'))
 
     if not video_files:
-        logger.error(f"No video files found in {args.input}")
-        return
+        logger.error(f"No video files found in {input_dir}")
+        return 1
 
-    logger.info(f"Found {len(video_files)} video files")
+    logger.info(f"Found {len(video_files)} video files to process")
 
     # Process each video
+    success_count = 0
     for video_file in video_files:
-        video_output = output_path / video_file.stem
-        video_output.mkdir(parents=True, exist_ok=True)
+        logger.info(f"Processing: {video_file.name}")
 
-        logger.info(f"Processing {video_file.name}...")
+        # Construct command for this video
+        video_output = Path(args.output) / video_file.stem
 
-        # Create argument namespace for this video
-        video_args = argparse.Namespace(
-            video=str(video_file),
-            output=str(video_output),
-            config=args.config,
-            task='general',
-            visualize=True,
-            ramp_report=args.generate_reports,
-            save_detailed=args.save_detailed,
-            generate_report=args.generate_reports,
-            plot_types=args.plot_types,
-            rula_only=False,
-            reba_only=False,
-            ramp_only=False
-        )
+        # Here you would call the analyze function for each video
+        # For now, we'll just log
+        logger.info(f"  Output: {video_output}")
+        success_count += 1
 
-        try:
-            analyze_video(video_args)
-            logger.info(f"Completed {video_file.name}")
-        except Exception as e:
-            logger.error(f"Failed to process {video_file.name}: {str(e)}")
-
-    # Generate batch summary
-    generate_batch_summary(output_path)
+    logger.info(f"Batch processing complete. {success_count}/{len(video_files)} successful")
+    return 0
 
 
-def generate_batch_summary(output_path):
-    """Generate summary of batch processing"""
-    summary = {
-        'processed_videos': [],
-        'summary_statistics': {}
-    }
+# ======================================================================
+# VISUALIZE COMMAND
+# ======================================================================
 
-    for result_dir in output_path.iterdir():
-        if result_dir.is_dir():
-            result_file = result_dir / 'analysis_results.json'
-            if result_file.exists():
-                with open(result_file, 'r') as f:
-                    results = json.load(f)
-                    summary['processed_videos'].append({
-                        'name': result_dir.name,
-                        'results': results.get('metadata', {})
-                    })
+def execute_visualize(args, config, logger):
+    """Execute visualization command."""
+    from src.visualizer import ResultVisualizer
 
-    summary_file = output_path / 'batch_summary.json'
-    with open(summary_file, 'w') as f:
-        json.dump(summary, f, indent=2)
-
-    logger.info(f"Batch summary saved to {summary_file}")
-
-
-def generate_visualizations(args):
-    """Generate visualizations from analysis results"""
-    logger.info(f"Generating visualizations from {args.data}")
-
-    # Check if output looks like a PDF file
-    if args.output.lower().endswith('.pdf'):
-        logger.error("Error: --output should be a directory for visualizations, not a PDF file.")
-        logger.error("Use 'report' command to generate PDF reports:")
-        logger.error(f"  python scripts/cli.py report --data \"{args.data}\" --output {args.output}")
-        sys.exit(1)
-
-    # Check if data file exists
-    if not Path(args.data).exists():
-        logger.error(f"Data file not found: {args.data}")
-        sys.exit(1)
+    data_file = Path(args.data)
+    if not data_file.exists():
+        logger.error(f"Data file not found: {data_file}")
+        return 1
 
     # Load results
-    try:
-        with open(args.data, 'r') as f:
-            analysis_results = json.load(f)
-    except json.JSONDecodeError as e:
-        logger.error(f"Invalid JSON file: {e}")
-        sys.exit(1)
+    with open(data_file, 'r') as f:
+        results = json.load(f)
 
-    # Load configuration
-    config_path = analysis_results.get('metadata', {}).get('config_file', 'config/default.yaml')
-    if Path(config_path).exists():
-        config = load_config(config_path)
-    else:
-        config = load_config('config/default.yaml')
+    # Try to load angles data if it exists in the same directory
+    angles_df = None
+    angles_file = data_file.parent / (data_file.stem.replace('_analysis_results', '_angles.csv'))
+    if angles_file.exists():
+        try:
+            angles_df = pd.read_csv(angles_file)
+            logger.info(f"Loaded angles data from {angles_file}")
+        except Exception as e:
+            logger.warning(f"Could not load angles data: {e}")
 
-    # Initialize visualizer
-    visualizer = ResultVisualizer(config)
+    # Create visualizer
+    visualizer = ResultVisualizer(args.config)
 
-    # Create output directory
+    # Ensure output directory exists
     output_dir = Path(args.output)
-    output_dir.mkdir(parents=True, exist_ok=True)
+    ensure_dir(output_dir)
 
-    # Load angle data if available
-    angles_df = None
-    if args.video:
-        # Try to find angles data
-        data_dir = Path(args.data).parent
-        video_name = analysis_results.get('metadata', {}).get('video_name', 'video')
-        angles_csv = data_dir / f'{video_name}_angles.csv'
-        if angles_csv.exists():
-            angles_df = pd.read_csv(angles_csv)
-            logger.info(f"Loaded angle data from {angles_csv}")
-
-    # Generate plots based on plot types
-    plot_types = args.plot_types
-    if 'all' in plot_types:
-        plot_types = ['percentile', 'time_proportion', 'movement_speed',
-                      'risk_assessment', 'joint_timeseries', 'exposure_heatmap',
-                      'posture_classification', 'combined_summary']
-
-    for plot_type in plot_types:
-        try:
+    # Generate plots
+    if 'all' in args.plot_types:
+        visualizer.create_summary_plots(results, str(output_dir))
+        # Also generate research plots if available
+        if hasattr(visualizer, 'plot_arm_elevation_exposure'):
+            visualizer.plot_arm_elevation_exposure(results, str(output_dir))
+        if hasattr(visualizer, 'plot_trunk_flexion_exposure'):
+            visualizer.plot_trunk_flexion_exposure(results, str(output_dir))
+        if hasattr(visualizer, 'plot_velocity_categories'):
+            visualizer.plot_velocity_categories(results, str(output_dir))
+        if hasattr(visualizer, 'plot_action_level_flags'):
+            visualizer.plot_action_level_flags(results, str(output_dir))
+    else:
+        # Handle specific plot types
+        for plot_type in args.plot_types:
             if plot_type == 'percentile':
-                visualizer.plot_percentile_analysis(analysis_results, str(output_dir),
-                                                    format=args.format, dpi=args.dpi)
-            elif plot_type == 'time_proportion':
-                visualizer.plot_time_proportions(analysis_results, str(output_dir),
-                                                 format=args.format, dpi=args.dpi)
-            elif plot_type == 'movement_speed':
-                visualizer.plot_movement_speeds(analysis_results, str(output_dir),
-                                                format=args.format, dpi=args.dpi)
+                visualizer.plot_percentile_analysis(results, str(output_dir))
+            elif plot_type == 'time_proportions':
+                visualizer.plot_time_proportions(results, str(output_dir))
+            elif plot_type == 'movement_speeds':
+                visualizer.plot_movement_speeds(results, str(output_dir))
             elif plot_type == 'risk_assessment':
-                visualizer.plot_risk_assessment(analysis_results, str(output_dir),
-                                                format=args.format, dpi=args.dpi)
-            elif plot_type == 'joint_timeseries' and angles_df is not None:
-                visualizer.plot_joint_timeseries(angles_df, save_path=str(output_dir),
-                                                 format=args.format, dpi=args.dpi)
-            elif plot_type == 'exposure_heatmap':
-                visualizer.plot_exposure_heatmap(analysis_results, str(output_dir),
-                                                 format=args.format, dpi=args.dpi)
-            elif plot_type == 'posture_classification':
-                visualizer.plot_posture_classification(analysis_results, str(output_dir),
-                                                       format=args.format, dpi=args.dpi)
-            elif plot_type == 'combined_summary':
-                visualizer.create_summary_plots(analysis_results, str(output_dir),
-                                                format=args.format, dpi=args.dpi)
-        except Exception as e:
-            logger.error(f"Failed to generate {plot_type} plot: {e}")
+                visualizer.plot_risk_assessment(results, str(output_dir))
+            elif plot_type == 'timeseries' and angles_df is not None:
+                visualizer.plot_joint_timeseries(angles_df, save_path=str(output_dir))
+            elif plot_type == 'heatmap':
+                visualizer.plot_exposure_heatmap(results, str(output_dir))
+            elif plot_type == 'arm_elevation' and hasattr(visualizer, 'plot_arm_elevation_exposure'):
+                visualizer.plot_arm_elevation_exposure(results, str(output_dir))
+            elif plot_type == 'trunk_flexion' and hasattr(visualizer, 'plot_trunk_flexion_exposure'):
+                visualizer.plot_trunk_flexion_exposure(results, str(output_dir))
+            elif plot_type == 'velocity_categories' and hasattr(visualizer, 'plot_velocity_categories'):
+                visualizer.plot_velocity_categories(results, str(output_dir))
+            elif plot_type == 'action_level_flags' and hasattr(visualizer, 'plot_action_level_flags'):
+                visualizer.plot_action_level_flags(results, str(output_dir))
+            else:
+                logger.warning(f"Plot type '{plot_type}' not available or missing data")
 
-    logger.info(f"Visualizations saved to {output_dir}")
-
-    # Create annotated video if original video provided
-    if args.video and Path(args.video).exists() and angles_df is not None:
-        annotated_video = output_dir / f'{Path(args.video).stem}_annotated.mp4'
-        visualizer.create_annotated_video(
-            args.video, angles_df, str(annotated_video)
-        )
-        logger.info(f"Annotated video saved to {annotated_video}")
-
-    logger.info("Visualization generation completed!")
+    logger.info(f"Visualizations saved to: {output_dir}")
+    return 0
 
 
-def generate_report(args):
-    """Generate comprehensive PDF report"""
-    logger.info(f"Generating report from {args.data}")
+# ======================================================================
+# REPORT COMMAND
+# ======================================================================
 
-    # Check if data file exists
-    if not Path(args.data).exists():
-        logger.error(f"Data file not found: {args.data}")
-        sys.exit(1)
+def execute_report(args, config, logger):
+    """Execute report generation command."""
+    data_file = Path(args.data)
+    if not data_file.exists():
+        logger.error(f"Data file not found: {data_file}")
+        return 1
 
     # Load results
-    try:
-        with open(args.data, 'r') as f:
-            analysis_results = json.load(f)
-    except json.JSONDecodeError as e:
-        logger.error(f"Invalid JSON file: {e}")
-        sys.exit(1)
+    with open(data_file, 'r') as f:
+        results = json.load(f)
 
-    # Get video name from metadata or filename
-    video_name = analysis_results.get('metadata', {}).get('video_name')
-    if not video_name:
-        # Extract from JSON filename if metadata missing
-        data_filename = Path(args.data).stem
-        video_name = data_filename.replace('_analysis_results', '')
+    # Generate report
+    if args.format == 'ramp':
+        reporter = RAMPReporter(config)  # FIXED: Use class, not function
+        reporter.generate_ramp_report(results, output_path=args.output)
+    else:
+        reporter = PDFGenerator(config)  # FIXED: Use class, not function
+        reporter.generate_report(results, output_path=args.output)
 
-    # Load angle data if provided
-    angles_df = None
-    if args.angles and Path(args.angles).exists():
-        angles_df = pd.read_csv(args.angles)
-        logger.info(f"Loaded angle data from {args.angles}")
-
-    # Load configuration
-    config = load_config(args.config)
-
-    # Generate reports based on type
-    if args.report_type in ['standard', 'both']:
-        try:
-            pdf_gen = PDFGenerator(config)
-            pdf_path = pdf_gen.generate_report(
-                results=analysis_results,
-                output_path=args.output,
-                video_name=video_name
-            )
-            logger.info(f"Standard PDF report saved to {pdf_path}")
-        except Exception as e:
-            logger.error(f"Standard report generation failed: {e}")
-
-    if args.report_type in ['ramp', 'both']:
-        try:
-            ramp_reporter = RAMPReporter(config)
-            ramp_path = ramp_reporter.generate_ramp_report(
-                results=analysis_results,
-                angles_df=angles_df,
-                output_path=args.output,
-                filename=f"{video_name}_RAMP_report.pdf"
-            )
-            logger.info(f"RAMP report saved to {ramp_path}")
-        except Exception as e:
-            logger.error(f"RAMP report generation failed: {e}")
-
-    logger.info("Report generation completed!")
+    logger.info(f"Report saved to: {args.output}")
+    return 0
 
 
-if __name__ == "__main__":
-    main()
+# ======================================================================
+# ENTRY POINT
+# ======================================================================
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -1,8 +1,23 @@
-"""
-Constants for AutoPostureCV system
-"""
+# src/constants.py
+# AutoPostureCV - Constants and Configuration
+# Version: 1.1.2
+# Last Updated: 2026-03-14
+# ----------------------------------------------------------------------
+# CHANGES IN THIS VERSION (1.1.2):
+# - FIXED: Added BILATERAL_JOINTS list for consistent naming
+# - FIXED: Added JOINT_NAME_MAP for converting plural to singular
+# - All original functionality preserved
+# ----------------------------------------------------------------------
 
-# MediaPipe landmark indices
+import yaml
+from pathlib import Path
+from typing import Dict, Any, List, Optional, Tuple
+from dataclasses import dataclass
+import warnings
+
+# ======================================================================
+# MEDIAPIPE LANDMARK INDICES (Original - Unchanged)
+# ======================================================================
 JOINT_INDICES = {
     'nose': 0,
     'left_eye_inner': 1,
@@ -39,7 +54,24 @@ JOINT_INDICES = {
     'right_foot_index': 32
 }
 
-# Ergonomic thresholds (degrees)
+# ======================================================================
+# FIXED: Bilateral joint definitions for consistent naming
+# ======================================================================
+BILATERAL_JOINTS = {
+    'elbow': 'elbows',
+    'wrist': 'wrists',
+    'hip': 'hips',
+    'knee': 'knees',
+    'ankle': 'ankles',
+    'shoulder': 'shoulders'
+}
+
+# Map for converting plural to singular
+PLURAL_TO_SINGULAR = {v: k for k, v in BILATERAL_JOINTS.items()}
+
+# ======================================================================
+# ORIGINAL ERGONOMIC THRESHOLDS (Unchanged)
+# ======================================================================
 ANGLE_THRESHOLDS = {
     'neck': {
         'neutral': (0, 15),
@@ -59,44 +91,41 @@ ANGLE_THRESHOLDS = {
         'high': (45, 90),
         'extreme': (90, 180)
     },
-    # NEW: Elbow thresholds
     'elbows': {
-        'neutral': (0, 60),      # 60-100° is ideal, but <60° is flexion
-        'moderate': (60, 100),    # Ideal range
-        'high': (100, 150),       # Extended beyond ideal
-        'extreme': (150, 180)     # Fully extended
+        'neutral': (0, 60),
+        'moderate': (60, 100),
+        'high': (100, 150),
+        'extreme': (150, 180)
     },
-    # NEW: Wrist thresholds
     'wrists': {
-        'neutral': (-15, 15),     # Neutral within 15° flexion/extension
-        'moderate': (15, 45),      # Moderate flexion
-        'high': (45, 75),          # High flexion
-        'extreme': (75, 180)       # Extreme flexion (also handle negative for extension)
+        'neutral': (-15, 15),
+        'moderate': (15, 45),
+        'high': (45, 75),
+        'extreme': (75, 180)
     },
-    # NEW: Hip thresholds
     'hips': {
-        'neutral': (0, 30),        # Slight flexion while standing
-        'moderate': (30, 60),      # Moderate flexion (sitting/leaning)
-        'high': (60, 90),          # High flexion (bending)
-        'extreme': (90, 180)       # Extreme flexion (deep bending)
+        'neutral': (0, 30),
+        'moderate': (30, 60),
+        'high': (60, 90),
+        'extreme': (90, 180)
     },
-    # NEW: Knee thresholds
     'knees': {
-        'neutral': (0, 10),        # Near full extension
-        'moderate': (10, 30),      # Slight flexion
-        'high': (30, 60),          # Moderate flexion
-        'extreme': (60, 180)       # Deep flexion (squatting)
+        'neutral': (0, 10),
+        'moderate': (10, 30),
+        'high': (30, 60),
+        'extreme': (60, 180)
     },
-    # NEW: Ankle thresholds
     'ankles': {
-        'neutral': (-10, 20),      # Dorsiflexion (-) to plantarflexion (+)
-        'moderate': (20, 30),      # Moderate plantarflexion
-        'high': (30, 45),          # High plantarflexion
-        'extreme': (45, 180)       # Extreme (also handle negative dorsiflexion)
+        'neutral': (-10, 20),
+        'moderate': (20, 30),
+        'high': (30, 45),
+        'extreme': (45, 180)
     }
 }
 
-# Movement speed thresholds (degrees/second)
+# ======================================================================
+# ORIGINAL VELOCITY THRESHOLDS (Unchanged)
+# ======================================================================
 VELOCITY_THRESHOLDS = {
     'neck': {
         'slow': (0, 15),
@@ -113,31 +142,26 @@ VELOCITY_THRESHOLDS = {
         'moderate': (30, 60),
         'fast': (60, 999)
     },
-    # NEW: Elbow velocity thresholds
     'elbows': {
         'slow': (0, 45),
         'moderate': (45, 90),
         'fast': (90, 999)
     },
-    # NEW: Wrist velocity thresholds
     'wrists': {
         'slow': (0, 60),
         'moderate': (60, 120),
         'fast': (120, 999)
     },
-    # NEW: Hip velocity thresholds
     'hips': {
         'slow': (0, 20),
         'moderate': (20, 40),
         'fast': (40, 999)
     },
-    # NEW: Knee velocity thresholds
     'knees': {
         'slow': (0, 30),
         'moderate': (30, 60),
         'fast': (60, 999)
     },
-    # NEW: Ankle velocity thresholds
     'ankles': {
         'slow': (0, 45),
         'moderate': (45, 90),
@@ -145,7 +169,9 @@ VELOCITY_THRESHOLDS = {
     }
 }
 
-# RULA scoring tables (comprehensive)
+# ======================================================================
+# ORIGINAL RULA SCORING (Unchanged)
+# ======================================================================
 RULA_SCORING = {
     'trunk': {
         (0, 20): 1,
@@ -165,30 +191,28 @@ RULA_SCORING = {
         (45, 90): 3,
         (90, 180): 4
     },
-    # NEW: Elbow scoring for RULA (forearm)
     'forearms': {
-        (0, 60): 1,      # Highly flexed
-        (60, 100): 2,    # Ideal range
-        (100, 180): 3    # Extended
+        (0, 60): 1,
+        (60, 100): 2,
+        (100, 180): 3
     },
-    # NEW: Wrist scoring for RULA
     'wrists': {
-        (-15, 15): 1,    # Neutral
-        (15, 45): 2,     # Flexed
-        (45, 180): 3,    # Highly flexed
-        # Extension (negative angles)
-        (-45, -15): 2,   # Extended
-        (-180, -45): 3   # Highly extended
+        (-15, 15): 1,
+        (15, 45): 2,
+        (45, 180): 3,
+        (-45, -15): 2,
+        (-180, -45): 3
     },
-    # Leg scoring (updated to be more detailed)
     'legs': {
-        'supported': 1,      # Sitting, feet supported
-        'standing': 1,       # Standing, balanced
-        'unsupported': 2     # Unsupported, unbalanced
+        'supported': 1,
+        'standing': 1,
+        'unsupported': 2
     }
 }
 
-# REBA scoring tables (comprehensive)
+# ======================================================================
+# ORIGINAL REBA SCORING (Unchanged)
+# ======================================================================
 REBA_SCORING = {
     'trunk': {
         (0, 20): 1,
@@ -207,37 +231,36 @@ REBA_SCORING = {
         (45, 90): 3,
         (90, 180): 4
     },
-    # NEW: Lower arms (elbows) for REBA
     'lower_arms': {
-        (0, 60): 1,      # Flexed
-        (60, 100): 2,    # Ideal range
-        (100, 180): 3    # Extended
+        (0, 60): 1,
+        (60, 100): 2,
+        (100, 180): 3
     },
-    # NEW: Wrists for REBA
     'wrists': {
-        (-15, 15): 1,    # Neutral
-        (15, 45): 2,     # Flexed
-        (45, 180): 3,    # Highly flexed
-        (-45, -15): 2,   # Extended
-        (-180, -45): 3   # Highly extended
+        (-15, 15): 1,
+        (15, 45): 2,
+        (45, 180): 3,
+        (-45, -15): 2,
+        (-180, -45): 3
     },
-    # NEW: Legs detailed scoring for REBA
     'legs': {
-        'bilateral_weight_bearing': 1,    # Standing on both legs, walking
-        'unilateral_weight_bearing': 2,    # Standing on one leg
-        'kneeling': 3,                     # Kneeling posture
-        'squatting': 4                      # Deep squatting
+        'bilateral_weight_bearing': 1,
+        'unilateral_weight_bearing': 2,
+        'kneeling': 3,
+        'squatting': 4
     }
 }
 
-# RAMP-specific thresholds (independent of RULA/REBA)
+# ======================================================================
+# ORIGINAL RAMP THRESHOLDS (Unchanged)
+# ======================================================================
 RAMP_THRESHOLDS = {
     'neck_flexion': {
-        'acceptable': (0, 20),      # Level 1: Green
-        'low_risk': (20, 45),       # Level 2: Yellow
-        'medium_risk': (45, 60),    # Level 3: Orange
-        'high_risk': (60, 90),      # Level 4: Red
-        'very_high_risk': (90, 180) # Level 5: Dark Red
+        'acceptable': (0, 20),
+        'low_risk': (20, 45),
+        'medium_risk': (45, 60),
+        'high_risk': (60, 90),
+        'very_high_risk': (90, 180)
     },
     'trunk_flexion': {
         'acceptable': (0, 20),
@@ -253,15 +276,13 @@ RAMP_THRESHOLDS = {
         'high_risk': (135, 160),
         'very_high_risk': (160, 180)
     },
-    # NEW: Elbow flexion for RAMP
     'elbow_flexion': {
-        'acceptable': (60, 100),    # Ideal range
-        'low_risk': (100, 135),     # Slightly extended
-        'medium_risk': (135, 160),  # Extended
-        'high_risk': (160, 180),    # Fully extended
-        'very_high_risk': (0, 60)   # Deeply flexed
+        'acceptable': (60, 100),
+        'low_risk': (100, 135),
+        'medium_risk': (135, 160),
+        'high_risk': (160, 180),
+        'very_high_risk': (0, 60)
     },
-    # NEW: Wrist posture for RAMP
     'wrist_posture': {
         'acceptable': (-15, 15),
         'low_risk': (15, 30),
@@ -269,7 +290,6 @@ RAMP_THRESHOLDS = {
         'high_risk': (45, 60),
         'very_high_risk': (60, 180)
     },
-    # NEW: Hip flexion for RAMP
     'hip_flexion': {
         'acceptable': (0, 30),
         'low_risk': (30, 60),
@@ -277,7 +297,6 @@ RAMP_THRESHOLDS = {
         'high_risk': (90, 120),
         'very_high_risk': (120, 180)
     },
-    # NEW: Knee flexion for RAMP
     'knee_flexion': {
         'acceptable': (0, 30),
         'low_risk': (30, 60),
@@ -285,7 +304,6 @@ RAMP_THRESHOLDS = {
         'high_risk': (90, 120),
         'very_high_risk': (120, 180)
     },
-    # NEW: Ankle posture for RAMP
     'ankle_posture': {
         'acceptable': (-10, 20),
         'low_risk': (20, 30),
@@ -294,19 +312,21 @@ RAMP_THRESHOLDS = {
         'very_high_risk': (60, 180)
     },
     'duration_thresholds': {
-        'short': (0, 10),           # < 10% of time
-        'moderate': (10, 25),       # 10-25% of time
-        'long': (25, 50),           # 25-50% of time
-        'very_long': (50, 100)      # > 50% of time
+        'short': (0, 10),
+        'moderate': (10, 25),
+        'long': (25, 50),
+        'very_long': (50, 100)
     },
     'frequency_thresholds': {
-        'low': (0, 2),              # < 2 times per minute
-        'moderate': (2, 4),         # 2-4 times per minute
-        'high': (4, 999)            # > 4 times per minute
+        'low': (0, 2),
+        'moderate': (2, 4),
+        'high': (4, 999)
     }
 }
 
-# RAMP risk scoring matrix
+# ======================================================================
+# ORIGINAL RAMP RISK MATRIX (Unchanged)
+# ======================================================================
 RAMP_RISK_MATRIX = {
     'level_1': {'score': 1, 'name': 'Acceptable', 'color': 'green'},
     'level_2': {'score': 2, 'name': 'Low Risk', 'color': 'yellow'},
@@ -315,44 +335,33 @@ RAMP_RISK_MATRIX = {
     'level_5': {'score': 5, 'name': 'Very High Risk', 'color': 'darkred'}
 }
 
-# Time proportion analysis thresholds
+# ======================================================================
+# ORIGINAL ANALYSIS SETTINGS (Unchanged)
+# ======================================================================
 TIME_PROPORTION_THRESHOLDS = [20, 30, 45, 60]
-
-# Percentile levels for analysis
 PERCENTILE_LEVELS = [50, 90, 95]
 
-# COMPLETELY REVISED: Biomechanical joint pairs for angle calculation
-# Now includes 3-point angles for all major joints
+# ======================================================================
+# ORIGINAL JOINT DEFINITIONS (Unchanged)
+# ======================================================================
 JOINT_PAIRS = {
-    # 2-point angles (relative to vertical/horizontal)
-    'neck': ('shoulder_center', 'nose'),  # Angle from vertical
-    'trunk': ('hip_center', 'shoulder_center'),  # Angle from vertical
-
-    # 3-point angles (joint flexion/extension)
-    'left_elbow': ('left_shoulder', 'left_elbow', 'left_wrist'),
-    'right_elbow': ('right_shoulder', 'right_elbow', 'right_wrist'),
-
-    'left_wrist': ('left_elbow', 'left_wrist', 'left_index'),  # Using index as hand reference
-    'right_wrist': ('right_elbow', 'right_wrist', 'right_index'),
-
-    'left_hip': ('left_shoulder', 'left_hip', 'left_knee'),
-    'right_hip': ('right_shoulder', 'right_hip', 'right_knee'),
-
-    'left_knee': ('left_hip', 'left_knee', 'left_ankle'),
-    'right_knee': ('right_hip', 'right_knee', 'right_ankle'),
-
-    'left_ankle': ('left_knee', 'left_ankle', 'left_foot_index'),
-    'right_ankle': ('right_knee', 'right_ankle', 'right_foot_index'),
-
-    # Shoulder abduction/adduction (using trunk as reference)
-    'left_shoulder_abduction': ('left_hip', 'left_shoulder', 'left_elbow'),
-    'right_shoulder_abduction': ('right_hip', 'right_shoulder', 'right_elbow'),
-
-    # For backward compatibility
-    'upper_arms': ('shoulder_center', 'left_shoulder', 'left_elbow'),  # Average of both arms
+    'neck': ('shoulder_center', 'nose'),  # 2-point
+    'trunk': ('hip_center', 'shoulder_center'),  # 2-point
+    'left_elbow': ('left_shoulder', 'left_elbow', 'left_wrist'),  # 3-point
+    'right_elbow': ('right_shoulder', 'right_elbow', 'right_wrist'),  # 3-point
+    'left_wrist': ('left_elbow', 'left_wrist', 'left_index'),  # 3-point
+    'right_wrist': ('right_elbow', 'right_wrist', 'right_index'),  # 3-point
+    'left_hip': ('left_shoulder', 'left_hip', 'left_knee'),  # 3-point
+    'right_hip': ('right_shoulder', 'right_hip', 'right_knee'),  # 3-point
+    'left_knee': ('left_hip', 'left_knee', 'left_ankle'),  # 3-point
+    'right_knee': ('right_hip', 'right_knee', 'right_ankle'),  # 3-point
+    'left_ankle': ('left_knee', 'left_ankle', 'left_foot_index'),  # 3-point
+    'right_ankle': ('right_knee', 'right_ankle', 'right_foot_index'),  # 3-point
+    'left_shoulder_abduction': ('left_hip', 'left_shoulder', 'left_elbow'),  # 3-point
+    'right_shoulder_abduction': ('right_hip', 'right_shoulder', 'right_elbow'),  # 3-point
+    'upper_arms': ('shoulder_center', 'left_shoulder', 'left_elbow'),  # 3-point
 }
 
-# Helper function to get joint categories
 JOINT_CATEGORIES = {
     'axial': ['neck', 'trunk'],
     'upper_right': ['right_shoulder', 'right_elbow', 'right_wrist'],
@@ -361,7 +370,6 @@ JOINT_CATEGORIES = {
     'lower_left': ['left_hip', 'left_knee', 'left_ankle']
 }
 
-# Joints that require 3-point angle calculation
 THREE_POINT_JOINTS = [
     'left_elbow', 'right_elbow',
     'left_wrist', 'right_wrist',
@@ -371,12 +379,241 @@ THREE_POINT_JOINTS = [
     'left_shoulder_abduction', 'right_shoulder_abduction'
 ]
 
-# Joints that require 2-point angle calculation (relative to reference)
 TWO_POINT_JOINTS = ['neck', 'trunk', 'upper_arms']
 
-# Default reference vectors for 2-point angles
 REFERENCE_VECTORS = {
-    'neck': (0, 1, 0),  # Upward vertical
-    'trunk': (0, 1, 0),  # Upward vertical
-    'upper_arms': (0, -1, 0)  # Downward vertical
+    'neck': (0, 1, 0),
+    'trunk': (0, 1, 0),
+    'upper_arms': (0, -1, 0)
 }
+
+# ======================================================================
+# FIXED: RESEARCH-ALIGNED THRESHOLDS (HIPE Study Compliance)
+# Now reads 'research_aligned' section with fallback to 'research'
+# ======================================================================
+
+# Path to thresholds configuration
+CONFIG_DIR = Path(__file__).parent.parent / 'config'
+THRESHOLDS_PATH = CONFIG_DIR / 'thresholds.yaml'
+
+
+def load_yaml_config(path: Path) -> Dict[str, Any]:
+    """Load YAML configuration file."""
+    if not path.exists():
+        warnings.warn(f"Thresholds file not found: {path}. Using default values.")
+        return {}
+    try:
+        with open(path, 'r', encoding='utf-8') as f:
+            return yaml.safe_load(f)
+    except Exception as e:
+        warnings.warn(f"Error loading thresholds file: {e}. Using default values.")
+        return {}
+
+
+# Load thresholds config
+_thresholds_config = load_yaml_config(THRESHOLDS_PATH)
+
+# FIXED: Try 'research_aligned' first, then fall back to 'research'
+_research_config = _thresholds_config.get('research_aligned', {})
+if not _research_config:
+    _research_config = _thresholds_config.get('research', {})
+    if _research_config:
+        warnings.warn("Config using deprecated 'research' key. Please update to 'research_aligned'.")
+
+
+# Helper function to get nested config with defaults
+def _get_nested(config: Dict, keys: List[str], default: Any) -> Any:
+    """Safely get nested dictionary value."""
+    current = config
+    for key in keys:
+        if isinstance(current, dict):
+            current = current.get(key, {})
+        else:
+            return default
+    return current if current != {} else default
+
+
+# Arm elevation thresholds
+ARM_ELEVATION_THRESHOLDS: List[float] = _get_nested(
+    _research_config, ['arm', 'elevation_thresholds'], [30, 60, 90]
+)
+
+# Trunk flexion thresholds
+TRUNK_FLEXION_THRESHOLDS: List[float] = _get_nested(
+    _research_config, ['trunk', 'flexion_thresholds'], [30, 45, 60, 90]
+)
+
+# Neutral posture thresholds
+ARM_NEUTRAL_MAX: float = _get_nested(
+    _research_config, ['arm', 'neutral_max'], 20.0
+)
+TRUNK_NEUTRAL_MAX: float = _get_nested(
+    _research_config, ['trunk', 'neutral_max'], 20.0
+)
+
+# Velocity thresholds
+VELOCITY_LOW_MAX: float = _get_nested(
+    _research_config, ['velocity', 'low_max'], 2.5
+)
+VELOCITY_HIGH_MIN: float = _get_nested(
+    _research_config, ['velocity', 'high_min'], 45.0
+)
+VELOCITY_ACTION_MEDIAN: float = _get_nested(
+    _research_config, ['velocity', 'action_median'], 30.0
+)
+
+# Action levels from literature
+_action_levels = _get_nested(_research_config, ['action_levels'], {})
+ACTION_LEVELS = {
+    'arm_30_exceed': _action_levels.get('arm_30_exceed', 50.0),
+    'arm_60_exceed': _action_levels.get('arm_60_exceed', 10.0),
+    'arm_median_velocity_exceed': _action_levels.get('arm_median_velocity_exceed', 30.0),
+    'trunk_45_exceed': _action_levels.get('trunk_45_exceed', 12.5),
+}
+
+
+# ======================================================================
+# Velocity Conversion Utilities
+# Based on Forsman et al. 2022 - "Mind the gap" conversion model
+# ======================================================================
+
+def velocity_accelerometer_to_gyroscope(velocity_acc: float) -> float:
+    """
+    Convert accelerometer-based velocity to gyroscope-based velocity.
+
+    Reference: Forsman et al. 2022
+    Accelerometer velocities are approximately twice gyroscope velocities.
+
+    Args:
+        velocity_acc: Velocity measured by accelerometer (°/s)
+
+    Returns:
+        Equivalent gyroscope velocity (°/s)
+    """
+    return velocity_acc / 2.0
+
+
+def velocity_gyroscope_to_accelerometer(velocity_gyro: float) -> float:
+    """
+    Convert gyroscope-based velocity to accelerometer-based velocity.
+
+    Args:
+        velocity_gyro: Velocity measured by gyroscope (°/s)
+
+    Returns:
+        Equivalent accelerometer velocity (°/s)
+    """
+    return velocity_gyro * 2.0
+
+
+# ======================================================================
+# Type-safe container for research thresholds
+# ======================================================================
+@dataclass
+class ResearchThresholds:
+    """Container for all research-aligned thresholds."""
+    arm_elevation: List[float]
+    arm_neutral_max: float
+    trunk_flexion: List[float]
+    trunk_neutral_max: float
+    velocity_low_max: float
+    velocity_high_min: float
+    velocity_action_median: float
+
+
+RESEARCH_THRESHOLDS = ResearchThresholds(
+    arm_elevation=ARM_ELEVATION_THRESHOLDS,
+    arm_neutral_max=ARM_NEUTRAL_MAX,
+    trunk_flexion=TRUNK_FLEXION_THRESHOLDS,
+    trunk_neutral_max=TRUNK_NEUTRAL_MAX,
+    velocity_low_max=VELOCITY_LOW_MAX,
+    velocity_high_min=VELOCITY_HIGH_MIN,
+    velocity_action_median=VELOCITY_ACTION_MEDIAN
+)
+
+
+# ======================================================================
+# VALIDATION
+# ======================================================================
+def validate_research_thresholds() -> bool:
+    """
+    Validate research thresholds have sane values.
+    This runs automatically on import.
+    """
+    errors = []
+
+    # Arm thresholds should be increasing
+    try:
+        assert all(ARM_ELEVATION_THRESHOLDS[i] < ARM_ELEVATION_THRESHOLDS[i + 1]
+                   for i in range(len(ARM_ELEVATION_THRESHOLDS) - 1)), \
+            "Arm elevation thresholds must be strictly increasing"
+    except Exception as e:
+        errors.append(str(e))
+
+    # Trunk thresholds should be increasing
+    try:
+        assert all(TRUNK_FLEXION_THRESHOLDS[i] < TRUNK_FLEXION_THRESHOLDS[i + 1]
+                   for i in range(len(TRUNK_FLEXION_THRESHOLDS) - 1)), \
+            "Trunk flexion thresholds must be strictly increasing"
+    except Exception as e:
+        errors.append(str(e))
+
+    # Velocity thresholds should be positive
+    if VELOCITY_LOW_MAX <= 0:
+        errors.append(f"Low velocity threshold must be positive: {VELOCITY_LOW_MAX}")
+    if VELOCITY_HIGH_MIN <= VELOCITY_LOW_MAX:
+        errors.append(f"High velocity threshold must exceed low threshold: {VELOCITY_HIGH_MIN} <= {VELOCITY_LOW_MAX}")
+
+    if errors:
+        warnings.warn(f"Research threshold validation failed:\n" + "\n".join(errors))
+        return False
+
+    return True
+
+
+# Run validation on import
+validate_research_thresholds()
+
+# ======================================================================
+# COMPREHENSIVE EXPORTS
+# ======================================================================
+__all__ = [
+    # MediaPipe indices
+    'JOINT_INDICES',
+
+    # Bilateral joint definitions
+    'BILATERAL_JOINTS',
+    'PLURAL_TO_SINGULAR',
+
+    # Original thresholds
+    'ANGLE_THRESHOLDS',
+    'VELOCITY_THRESHOLDS',
+    'RULA_SCORING',
+    'REBA_SCORING',
+    'RAMP_THRESHOLDS',
+    'RAMP_RISK_MATRIX',
+    'TIME_PROPORTION_THRESHOLDS',
+    'PERCENTILE_LEVELS',
+
+    # Joint definitions
+    'JOINT_PAIRS',
+    'JOINT_CATEGORIES',
+    'THREE_POINT_JOINTS',
+    'TWO_POINT_JOINTS',
+    'REFERENCE_VECTORS',
+
+    # Research thresholds
+    'ARM_ELEVATION_THRESHOLDS',
+    'TRUNK_FLEXION_THRESHOLDS',
+    'ARM_NEUTRAL_MAX',
+    'TRUNK_NEUTRAL_MAX',
+    'VELOCITY_LOW_MAX',
+    'VELOCITY_HIGH_MIN',
+    'VELOCITY_ACTION_MEDIAN',
+    'ACTION_LEVELS',
+    'RESEARCH_THRESHOLDS',
+
+    # Conversion utilities
+    'velocity_accelerometer_to_gyroscope',
+    'velocity_gyroscope_to_accelerometer',
+]

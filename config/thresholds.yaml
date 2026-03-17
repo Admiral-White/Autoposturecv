@@ -1,11 +1,58 @@
 # AutoPostureCV - Ergonomic Thresholds Configuration
-# Version: 1.0.0
-# Last Updated: 2025-02-16
+# Version: 1.1.0
+# Last Updated: 2026-03-06
+# ----------------------------------------------------------------------
+# CHANGES IN THIS VERSION:
+# - Added research_aligned section for HIPE study compliance
+# - Added action_levels from literature
+# - Added velocity_conversion settings
+# - All original thresholds preserved unchanged
+# ----------------------------------------------------------------------
 
 # This file contains detailed ergonomic thresholds for all assessment methods
 # Values are based on ergonomic research and industry standards
 
-# RULA Scoring Thresholds
+# ======================================================================
+# NEW: Research-Aligned Thresholds (HIPE Study Compliance)
+# Added for compatibility with the HIPE manuscript and Wergonics logic
+# These complement rather than replace existing thresholds
+# ======================================================================
+research_aligned:
+  # Upper arm elevation thresholds (for time-above analysis)
+  arm_elevation_thresholds: [30, 60, 90]
+
+  # Trunk flexion thresholds (for time-above analysis)
+  trunk_flexion_thresholds: [30, 45, 60, 90]
+
+  # Neutral posture thresholds (for recovery metric)
+  arm_neutral_max: 20
+  trunk_neutral_max: 20
+
+  # Velocity thresholds for categorisation
+  velocity:
+    low_max: 2.5           # Time below this is "static"
+    high_min: 45.0         # Time above this is "fast movement"
+    action_median: 30.0    # Action level for median velocity (converted)
+
+  # Action levels from literature (for flagging exceedances)
+  action_levels:
+    arm_30_exceed: 50.0    # >30° for >50% of workday (Arvidsson et al. 2021)
+    arm_60_exceed: 10.0    # >60° for >10% of workday (Arvidsson et al. 2021)
+    arm_median_velocity_exceed: 30.0  # median velocity >30 °/s (converted from 60 °/s)
+    trunk_45_exceed: 12.5  # >45° for >12.5% of workday (≥1 hour) (Lind et al. 2020)
+
+  # Velocity conversion (for comparing accelerometer vs gyroscope studies)
+  velocity_conversion:
+    accelerometer_to_gyroscope_factor: 0.5  # Gyro = Accel * 0.5
+    gyroscope_to_accelerometer_factor: 2.0  # Accel = Gyro * 2.0
+    reference: "Forsman et al. 2022 - Mind the gap"
+
+  # Recovery metric
+  neutral_recovery:
+    min_duration: 3.0  # seconds
+    angle_threshold: 20  # degrees
+
+# RULA Scoring Thresholds (Original - Unchanged)
 rula:
   # Table A: Upper Arm, Forearm, Wrist
   table_a:
@@ -112,7 +159,7 @@ rula:
         score: 2
         description: "Unsupported legs or unbalanced"
 
-# REBA Scoring Thresholds
+# REBA Scoring Thresholds (Original - Unchanged)
 reba:
   # Group A: Neck, Trunk, Legs
   group_a:
@@ -232,7 +279,7 @@ reba:
         score: 1
         description: "Add 1 for wrist twist"
 
-# RAMP Thresholds
+# RAMP Thresholds (Original - Unchanged)
 ramp:
   neck_flexion:
     acceptable: [0, 20]
@@ -301,7 +348,7 @@ ramp:
     moderate: [2, 4]
     high: [4, 999]
 
-# Exposure Thresholds
+# Exposure Thresholds (Original - Unchanged)
 exposure:
   time_above_threshold:
     neck: [20, 30, 45, 60]
@@ -319,7 +366,7 @@ exposure:
     neutral_angle: 20
     max_risk_angle: 45
 
-# Velocity Risk Thresholds
+# Velocity Risk Thresholds (Original - Unchanged)
 velocity_risk:
   slow:
     neck: 15
@@ -354,14 +401,14 @@ velocity_risk:
     knees: 999
     ankles: 999
 
-# Posture Classification Thresholds
+# Posture Classification Thresholds (Original - Unchanged)
 posture_classification:
   neutral: 20
   moderate: 45
   high: 60
   extreme: 180
 
-# Joint-Specific Risk Weights
+# Joint-Specific Risk Weights (Original - Unchanged)
 risk_weights:
   neck: 1.5
   trunk: 1.5

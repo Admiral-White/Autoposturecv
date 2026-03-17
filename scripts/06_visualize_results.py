@@ -2,6 +2,20 @@
 """
 Script 06: Visualize Ergonomic Results
 Creates comprehensive visualizations from analysis results.
+
+Version: 1.1.0
+Last Updated: 2026-03-07
+
+CHANGES IN THIS VERSION:
+- Added research metrics visualization options
+- Added arm elevation exposure plots
+- Added trunk flexion exposure plots
+- Added velocity category distribution plots
+- Added recovery metrics visualization
+- Added action level flag plots
+- Enhanced summary plots with research metrics
+- Added research-specific plot types
+- All original functionality preserved unchanged
 """
 
 import os
@@ -22,13 +36,65 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')
 from src.visualizer import ResultVisualizer
 from src.utils import setup_logging, load_config
 
+# ======================================================================
+# NEW: Import research constants
+# ======================================================================
+try:
+    from src.constants import (
+        ARM_ELEVATION_THRESHOLDS,
+        TRUNK_FLEXION_THRESHOLDS,
+        VELOCITY_LOW_MAX,
+        VELOCITY_HIGH_MIN,
+        VELOCITY_ACTION_MEDIAN,
+        ACTION_LEVELS
+    )
+
+    RESEARCH_AVAILABLE = True
+except ImportError:
+    RESEARCH_AVAILABLE = False
+    ARM_ELEVATION_THRESHOLDS = [30, 60, 90]
+    TRUNK_FLEXION_THRESHOLDS = [30, 45, 60, 90]
+    VELOCITY_LOW_MAX = 2.5
+    VELOCITY_HIGH_MIN = 45.0
+    VELOCITY_ACTION_MEDIAN = 30.0
+    ACTION_LEVELS = {
+        'arm_30_exceed': 50.0,
+        'arm_60_exceed': 10.0,
+        'arm_median_velocity_exceed': 30.0,
+        'trunk_45_exceed': 12.5
+    }
+
 logger = setup_logging()
 
 
 def parse_arguments():
     """Parse command line arguments."""
     parser = argparse.ArgumentParser(
-        description='Visualize ergonomic analysis results'
+        description='Visualize ergonomic analysis results',
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+Examples:
+  # Basic visualization
+  python scripts/06_visualize_results.py --results results.json --output figures/
+
+  # With angle data for time series
+  python scripts/06_visualize_results.py --results results.json --angles angles.csv --output figures/
+
+  # NEW: Generate research-specific visualizations
+  python scripts/06_visualize_results.py --results results.json --output figures/ --research-plots
+
+  # NEW: Generate all research metrics plots
+  python scripts/06_visualize_results.py --results results.json --plot-types research_metrics all
+
+  # Generate specific plot types for specific joints
+  python scripts/06_visualize_results.py --results results.json --angles angles.csv --plot-types percentile joint_timeseries --joints neck trunk
+
+  # NEW: Generate action level flag visualization
+  python scripts/06_visualize_results.py --results results.json --plot-types action_level_flags --highlight-exceedances
+
+  # High-quality publication-ready figures
+  python scripts/06_visualize_results.py --results results.json --dpi 300 --format pdf --plot-types all
+        """
     )
 
     parser.add_argument(
@@ -58,15 +124,40 @@ def parse_arguments():
         help='Configuration file'
     )
 
+    # ======================================================================
+    # NEW: Research plot options
+    # ======================================================================
+    parser.add_argument(
+        '--research-plots',
+        action='store_true',
+        help='Generate research-specific visualizations'
+    )
+
+    parser.add_argument(
+        '--highlight-exceedances',
+        action='store_true',
+        help='Highlight action level exceedances in plots'
+    )
+
+    parser.add_argument(
+        '--include-action-levels',
+        action='store_true',
+        help='Include action level lines in plots'
+    )
+
     parser.add_argument(
         '--plot-types',
         type=str,
         nargs='+',
         choices=['percentile', 'time_proportion', 'movement_speed',
                  'risk_assessment', 'joint_timeseries', 'exposure_heatmap',
-                 'posture_classification', 'combined_summary', 'all'],
+                 'posture_classification', 'combined_summary',
+                 # NEW: Research plot types
+                 'arm_elevation', 'trunk_flexion', 'velocity_categories',
+                 'recovery_metrics', 'action_level_flags', 'research_metrics',
+                 'all'],
         default=['all'],
-        help='Types of plots to generate'
+        help='Types of plots to generate (including research-specific)'
     )
 
     parser.add_argument(
@@ -153,10 +244,108 @@ def load_angle_data(filepath: Optional[str]) -> Optional[pd.DataFrame]:
     return df
 
 
-def create_visualizations(visualizer: ResultVisualizer, results: Dict,
-                          angles_df: Optional[pd.DataFrame], args):
+# ======================================================================
+# NEW: Research-specific visualization functions
+# ======================================================================
+
+def check_research_methods(visualizer: ResultVisualizer) -> Dict[str, bool]:
     """
-    Create visualizations based on arguments.
+    Check which research visualization methods are available.
+
+    Args:
+        visualizer: ResultVisualizer instance
+
+    Returns:
+        Dictionary with method availability
+    """
+    methods = {
+        'arm_elevation': hasattr(visualizer, 'plot_arm_elevation_exposure'),
+        'trunk_flexion': hasattr(visualizer, 'plot_trunk_flexion_exposure'),
+        'velocity_categories': hasattr(visualizer, 'plot_velocity_categories'),
+        'recovery_metrics': hasattr(visualizer, 'plot_recovery_metrics'),
+        'action_level_flags': hasattr(visualizer, 'plot_action_level_flags')
+    }
+    return methods
+
+
+def create_research_visualizations(visualizer: ResultVisualizer, results: Dict,
+                                   args) -> List[str]:
+    """
+    Create research-specific visualizations.
+
+    Args:
+        visualizer: ResultVisualizer instance
+        results: Analysis results
+        args: Command line arguments
+
+    Returns:
+        List of generated plot types
+    """
+    generated = []
+    methods = check_research_methods(visualizer)
+
+    # Determine which research plots to generate
+    if args.research_plots or 'research_metrics' in args.plot_types:
+        research_plots = ['arm_elevation', 'trunk_flexion', 'velocity_categories',
+                          'recovery_metrics', 'action_level_flags']
+    else:
+        research_plots = [p for p in args.plot_types
+                          if p in methods and p != 'research_metrics' and p != 'all']
+
+    for plot_type in research_plots:
+        try:
+            logger.info(f"Generating research plot: {plot_type}")
+
+            if plot_type == 'arm_elevation' and methods['arm_elevation']:
+                visualizer.plot_arm_elevation_exposure(
+                    results, save_path=args.output,
+                    show=args.interactive, dpi=args.dpi,
+                    format=args.format
+                )
+                generated.append(plot_type)
+
+            elif plot_type == 'trunk_flexion' and methods['trunk_flexion']:
+                visualizer.plot_trunk_flexion_exposure(
+                    results, save_path=args.output,
+                    show=args.interactive, dpi=args.dpi,
+                    format=args.format
+                )
+                generated.append(plot_type)
+
+            elif plot_type == 'velocity_categories' and methods['velocity_categories']:
+                visualizer.plot_velocity_categories(
+                    results, save_path=args.output,
+                    show=args.interactive, dpi=args.dpi,
+                    format=args.format
+                )
+                generated.append(plot_type)
+
+            elif plot_type == 'recovery_metrics' and methods['recovery_metrics']:
+                visualizer.plot_recovery_metrics(
+                    results, save_path=args.output,
+                    show=args.interactive, dpi=args.dpi,
+                    format=args.format
+                )
+                generated.append(plot_type)
+
+            elif plot_type == 'action_level_flags' and methods['action_level_flags']:
+                visualizer.plot_action_level_flags(
+                    results, save_path=args.output,
+                    show=args.interactive, dpi=args.dpi,
+                    format=args.format
+                )
+                generated.append(plot_type)
+
+        except Exception as e:
+            logger.error(f"Failed to generate {plot_type} plot: {e}")
+
+    return generated
+
+
+def enhance_standard_plots(visualizer: ResultVisualizer, results: Dict,
+                           angles_df: Optional[pd.DataFrame], args):
+    """
+    Generate enhanced versions of standard plots with research metrics.
 
     Args:
         visualizer: ResultVisualizer instance
@@ -164,6 +353,9 @@ def create_visualizations(visualizer: ResultVisualizer, results: Dict,
         angles_df: Angle data DataFrame
         args: Command line arguments
     """
+    # For standard plots, we'll use the enhanced versions that already
+    # include research metrics (modified in visualizer.py)
+
     plot_types = args.plot_types
     if 'all' in plot_types:
         plot_types = ['percentile', 'time_proportion', 'movement_speed',
@@ -174,6 +366,10 @@ def create_visualizations(visualizer: ResultVisualizer, results: Dict,
     joints = args.joints
 
     for plot_type in plot_types:
+        if plot_type in ['arm_elevation', 'trunk_flexion', 'velocity_categories',
+                         'recovery_metrics', 'action_level_flags', 'research_metrics']:
+            continue  # Skip research plots (handled separately)
+
         try:
             logger.info(f"Generating {plot_type} plot...")
 
@@ -240,6 +436,59 @@ def create_visualizations(visualizer: ResultVisualizer, results: Dict,
             logger.error(f"Failed to generate {plot_type} plot: {e}")
 
 
+def print_research_summary(results: Dict, args):
+    """
+    Print summary of research metrics to console.
+
+    Args:
+        results: Analysis results
+        args: Command line arguments
+    """
+    if 'research_analysis' not in results:
+        return
+
+    research = results['research_analysis']
+
+    print("\n" + "=" * 60)
+    print("RESEARCH METRICS SUMMARY")
+    print("=" * 60)
+
+    # Action level flags
+    if 'action_level_flags' in research:
+        flags = research['action_level_flags']
+        exceeded = [k for k, v in flags.items() if v]
+        if exceeded:
+            print("\n⚠️ ACTION LEVELS EXCEEDED:")
+            for flag in exceeded:
+                desc = flag.replace('_', ' ').title()
+                if flag == 'arm_30_exceeded':
+                    desc = f"Arm >30° (>{ACTION_LEVELS['arm_30_exceed']}%)"
+                elif flag == 'arm_60_exceeded':
+                    desc = f"Arm >60° (>{ACTION_LEVELS['arm_60_exceed']}%)"
+                elif flag == 'arm_velocity_exceeded':
+                    desc = f"Arm velocity (>{VELOCITY_ACTION_MEDIAN}°/s)"
+                elif flag == 'trunk_45_exceeded':
+                    desc = f"Trunk >45° (>{ACTION_LEVELS['trunk_45_exceed']}%)"
+                print(f"  • {desc}")
+        else:
+            print("\n✓ All action levels within limits")
+
+    # Arm elevation summary
+    if 'arm_elevation' in research:
+        print("\nArm Elevation (time above):")
+        for joint, thresholds in research['arm_elevation'].items():
+            print(f"  {joint}: >30°: {thresholds.get(30, 0):.1f}%, "
+                  f">60°: {thresholds.get(60, 0):.1f}%")
+
+    # Trunk flexion summary
+    if 'trunk_flexion' in research:
+        print("\nTrunk Flexion (time above):")
+        for joint, thresholds in research['trunk_flexion'].items():
+            print(f"  {joint}: >45°: {thresholds.get(45, 0):.1f}%")
+
+    print("=" * 60)
+
+
 def main():
     """Main execution function."""
     args = parse_arguments()
@@ -264,13 +513,45 @@ def main():
         # Initialize visualizer
         visualizer = ResultVisualizer(config)
 
-        # Create visualizations
-        create_visualizations(visualizer, results, angles_df, args)
+        # Check for research methods
+        methods = check_research_methods(visualizer)
+        if args.research_plots or 'research_metrics' in args.plot_types:
+            logger.info(f"Research visualization methods available: "
+                        f"{sum(methods.values())}/{len(methods)}")
+
+        # Generate research-specific visualizations
+        research_generated = []
+        if args.research_plots or any(p in args.plot_types for p in
+                                      ['arm_elevation', 'trunk_flexion', 'velocity_categories',
+                                       'recovery_metrics', 'action_level_flags', 'research_metrics']):
+            research_generated = create_research_visualizations(visualizer, results, args)
+
+        # Generate standard visualizations
+        enhance_standard_plots(visualizer, results, angles_df, args)
+
+        # Print research summary if requested
+        if args.research_plots or args.verbose:
+            print_research_summary(results, args)
 
         logger.info(f"All visualizations saved to {args.output}")
 
+        # Summary of generated plots
+        plot_count = len([p for p in args.plot_types if p != 'all'])
+        if research_generated:
+            logger.info(f"Generated {len(research_generated)} research-specific plots")
+
         if args.interactive:
             plt.show()
+
+        # Final console output
+        print("\n" + "=" * 60)
+        print("VISUALIZATION COMPLETE")
+        print("=" * 60)
+        print(f"Output directory: {args.output}")
+        if research_generated:
+            print(f"Research plots generated: {', '.join(research_generated)}")
+        print(f"Plot format: {args.format} @ {args.dpi} DPI")
+        print("=" * 60)
 
     except Exception as e:
         logger.error(f"Visualization failed: {e}", exc_info=True)
