@@ -12,7 +12,7 @@ AutoPostureCV is a comprehensive computer vision system for automated posture an
 
 - **Real-time Pose Estimation** - MediaPipe-based pose detection with temporal smoothing
 - **Biomechanical Analysis** - Joint angle calculation, angular velocity, and movement characteristics
-- **Ergonomic Assessment** - RULA and REBA scoring with risk classification
+- **Ergonomic Assessment** - RULA, REBA, RAMP & WERGONIC scoring with risk classification
 - **Comprehensive Visualization** - Percentile plots, time proportions, risk assessments
 - **Professional Reporting** - PDF reports with detailed analysis and recommendations
 - **Batch Processing** - Process multiple videos efficiently
@@ -409,7 +409,7 @@ MIT License - see LICENSE file for details
 
 ## Authors
 
-- **Mkpouto Okon** - Initial work
+- **Mkpouto Okon** - Research Thesis 
 - **Michael Inyang** - Development and testing
 
 ## Acknowledgments
@@ -423,10 +423,10 @@ MIT License - see LICENSE file for details
 If you use this software in your research, please cite:
 
 ```bibtex
-@software{autoposturecv2025,
+@software{autoposturecv2026,
   title={AutoPostureCV: Automated Posture Analysis with Computer Vision},
   author={Okon, Mkpouto and Inyang, Michael},
-  year={2025},
+  year={2026},
   version={1.0.0}
 }
 ```
@@ -439,7 +439,7 @@ If you use this software in your research, please cite:
 
 ## Version History
 
-### v1.0.0 (2025-01-XX)
+### v1.0.0 (2026-01-12)
 - Initial production release
 - Complete pose estimation pipeline
 - RULA/REBA ergonomic assessment
@@ -459,6 +459,6 @@ If you use this software in your research, please cite:
 
 ---
 
-**Last Updated:** 2025-01-XX  
+**Last Updated:** 2025-01-12  
 **Python Version:** 3.11.5  
 **Status:** Production Ready ✅
