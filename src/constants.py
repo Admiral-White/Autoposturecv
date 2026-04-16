@@ -1,12 +1,10 @@
 # src/constants.py
 # AutoPostureCV - Constants and Configuration
 # Version: 1.1.2
-# Last Updated: 2026-03-14
+# Last Updated: 2026-03-18
 # ----------------------------------------------------------------------
-# CHANGES IN THIS VERSION (1.1.2):
-# - FIXED: Added BILATERAL_JOINTS list for consistent naming
-# - FIXED: Added JOINT_NAME_MAP for converting plural to singular
-# - All original functionality preserved
+# FIXED: Removed circular import of logger from src
+# FIXED: Added local logging setup
 # ----------------------------------------------------------------------
 
 import yaml
@@ -14,6 +12,10 @@ from pathlib import Path
 from typing import Dict, Any, List, Optional, Tuple
 from dataclasses import dataclass
 import warnings
+import logging
+
+# Setup local logger instead of importing from src
+_logger = logging.getLogger(__name__)
 
 # ======================================================================
 # MEDIAPIPE LANDMARK INDICES (Original - Unchanged)
@@ -55,7 +57,7 @@ JOINT_INDICES = {
 }
 
 # ======================================================================
-# FIXED: Bilateral joint definitions for consistent naming
+# Bilateral joint definitions for consistent naming
 # ======================================================================
 BILATERAL_JOINTS = {
     'elbow': 'elbows',
@@ -389,7 +391,7 @@ REFERENCE_VECTORS = {
 
 # ======================================================================
 # FIXED: RESEARCH-ALIGNED THRESHOLDS (HIPE Study Compliance)
-# Now reads 'research_aligned' section with fallback to 'research'
+# Now uses local logger instead of importing from src
 # ======================================================================
 
 # Path to thresholds configuration
@@ -413,7 +415,7 @@ def load_yaml_config(path: Path) -> Dict[str, Any]:
 # Load thresholds config
 _thresholds_config = load_yaml_config(THRESHOLDS_PATH)
 
-# FIXED: Try 'research_aligned' first, then fall back to 'research'
+# Try 'research_aligned' first, then fall back to 'research'
 _research_config = _thresholds_config.get('research_aligned', {})
 if not _research_config:
     _research_config = _thresholds_config.get('research', {})
@@ -569,6 +571,10 @@ def validate_research_thresholds() -> bool:
         return False
 
     return True
+
+# In constants.py, these should exist:
+print(f"JOINT_PAIRS keys: {list(JOINT_PAIRS.keys())}")
+print(f"TWO_POINT_JOINTS: {TWO_POINT_JOINTS}")
 
 
 # Run validation on import

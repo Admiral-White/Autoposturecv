@@ -1,13 +1,15 @@
 # src/biomechanics.py
 # AutoPostureCV - Biomechanical Analysis Module
-# Version: 1.1.2
-# Last Updated: 2026-03-14
+# Version: 1.2.0
+# Last Updated: 2026-03-19
 # ----------------------------------------------------------------------
-# CHANGES IN THIS VERSION (1.1.2):
-# - FIXED: calculate_angles_from_poses() now computes real angles from landmarks
-# - FIXED: Added proper landmark to angle conversion pipeline
-# - FIXED: Preserved all test compatibility aliases
-# - Real angle computation replaces placeholder zeros
+# CHANGES IN THIS VERSION (1.2.0):
+# - FIXED: Velocity columns now properly named with '_velocity' suffix
+# - FIXED: Center points (hip_center, shoulder_center) created for trunk angle
+# - FIXED: Improved angle calculation pipeline with better error handling
+# - ADDED: Comprehensive debug logging for angle and velocity calculations
+# - ADDED: Velocity column verification to ensure proper naming
+# - All test compatibility aliases preserved
 # ----------------------------------------------------------------------
 
 """
@@ -27,7 +29,6 @@ from scipy.spatial.transform import Rotation
 from src.constants import (
     JOINT_PAIRS, TWO_POINT_JOINTS, THREE_POINT_JOINTS,
     REFERENCE_VECTORS, ANGLE_THRESHOLDS, VELOCITY_THRESHOLDS,
-    # NEW: Research thresholds
     ARM_ELEVATION_THRESHOLDS, TRUNK_FLEXION_THRESHOLDS,
     ARM_NEUTRAL_MAX, TRUNK_NEUTRAL_MAX,
     VELOCITY_LOW_MAX, VELOCITY_HIGH_MIN, VELOCITY_ACTION_MEDIAN,
@@ -51,7 +52,7 @@ class BiomechanicsCalculator:
 
     This class handles all angle and velocity calculations, including:
     - Joint angle computation (2-point and 3-point angles)
-    - Angular velocity calculation
+    - Angular velocity calculation with proper column naming
     - Percentile analysis
     - Time-above-threshold analysis
     - Calibration-based reference subtraction
@@ -357,11 +358,53 @@ class BiomechanicsCalculator:
     # POSE PROCESSING METHODS - FIXED
     # ==================================================================
 
+    def _create_center_points(self, landmarks: Dict) -> Dict:
+        """
+        Create center points (hip_center, shoulder_center) needed for 2-point angles.
+
+        Args:
+            landmarks: Original landmarks dictionary
+
+        Returns:
+            Enhanced landmarks dictionary with center points
+        """
+        enhanced = landmarks.copy() if landmarks else {}
+
+        if not landmarks:
+            return enhanced
+
+        # Calculate hip_center (midpoint of left and right hip)
+        if 'left_hip' in landmarks and 'right_hip' in landmarks:
+            left_hip = landmarks['left_hip']
+            right_hip = landmarks['right_hip']
+            hip_center = (
+                (left_hip[0] + right_hip[0]) / 2,
+                (left_hip[1] + right_hip[1]) / 2,
+                (left_hip[2] + right_hip[2]) / 2
+            )
+            enhanced['hip_center'] = hip_center
+            self.logger.debug(f"Created hip_center")
+
+        # Calculate shoulder_center (midpoint of left and right shoulder)
+        if 'left_shoulder' in landmarks and 'right_shoulder' in landmarks:
+            left_shoulder = landmarks['left_shoulder']
+            right_shoulder = landmarks['right_shoulder']
+            shoulder_center = (
+                (left_shoulder[0] + right_shoulder[0]) / 2,
+                (left_shoulder[1] + right_shoulder[1]) / 2,
+                (left_shoulder[2] + right_shoulder[2]) / 2
+            )
+            enhanced['shoulder_center'] = shoulder_center
+            self.logger.debug(f"Created shoulder_center")
+
+        return enhanced
+
     def calculate_angles_from_poses(self, poses_data: List[Dict]) -> pd.DataFrame:
         """
         Calculate angles from pose data list.
 
-        This method has been FIXED to compute real angles instead of placeholder zeros.
+        This method computes real angles from landmarks and creates center points
+        (hip_center, shoulder_center) required for trunk angle.
 
         Args:
             poses_data: List of pose dictionaries containing landmarks
@@ -389,17 +432,24 @@ class BiomechanicsCalculator:
                         landmark_dict[i] = (lm[0], lm[1], lm[2])
                 landmarks = landmark_dict
 
+            # Create center points needed for 2-point angles
+            enhanced_landmarks = self._create_center_points(landmarks) if landmarks else {}
+
             # Get visibility if available
             visibility = pose.get('visibility', {})
 
             # Calculate angles using the real computation pipeline
-            if landmarks:
-                if self.calibration and hasattr(self, 'calculate_angles_relative_to_calibration'):
-                    angles = self.calculate_angles_relative_to_calibration(landmarks, visibility)
+            if enhanced_landmarks:
+                if self.calibration:
+                    angles = self.calculate_angles_relative_to_calibration(enhanced_landmarks, visibility)
                 else:
-                    angles = self.calculate_all_angles(landmarks, visibility)
+                    angles = self.calculate_all_angles(enhanced_landmarks, visibility)
             else:
                 angles = {}
+
+            # Debug: Log trunk angle if present
+            if 'trunk' in angles:
+                self.logger.debug(f"Frame {frame_num}: trunk angle = {angles['trunk']:.2f}°")
 
             # Build frame data
             frame_data = {
@@ -407,16 +457,19 @@ class BiomechanicsCalculator:
                 'timestamp': timestamp
             }
 
-            # Add angle columns with proper joint naming
+            # Add angle columns with proper joint naming (add '_angle' suffix)
             for joint, angle in angles.items():
                 frame_data[f'{joint}_angle'] = angle
 
             results.append(frame_data)
 
-        return pd.DataFrame(results)
+        df = pd.DataFrame(results)
+        self.logger.info(
+            f"Calculated angles for {len(df)} frames with {len([c for c in df.columns if '_angle' in c])} joints")
+        return df
 
     # ==================================================================
-    # VELOCITY CALCULATION
+    # VELOCITY CALCULATION - FIXED VERSION
     # ==================================================================
 
     def calculate_angular_velocity(self, angle_series: List[float],
@@ -461,12 +514,15 @@ class BiomechanicsCalculator:
         """
         Calculate angular velocities for all joints in a DataFrame.
 
+        IMPORTANT: Velocity columns are named with '_velocity' suffix to distinguish
+        them from angle columns. This ensures proper identification by framework modules.
+
         Args:
             angle_df: DataFrame with columns as joints, rows as time
             fps: Frames per second (overrides self.fps if provided)
 
         Returns:
-            DataFrame of angular velocities
+            DataFrame of angular velocities with '_velocity' column names
         """
         if fps is None:
             fps = self.fps
@@ -476,12 +532,14 @@ class BiomechanicsCalculator:
 
         # Get angle columns (exclude metadata columns)
         angle_cols = [col for col in angle_df.columns
-                      if col not in ['frame_number', 'timestamp']]
+                      if col not in ['frame_number', 'timestamp'] and col.endswith('_angle')]
 
-        for joint in angle_cols:
+        self.logger.info(f"Calculating velocities for {len(angle_cols)} angle columns")
+
+        for col in angle_cols:
             # Drop NaN values for calculation
-            valid_mask = angle_df[joint].notna()
-            valid_angles = angle_df.loc[valid_mask, joint].values
+            valid_mask = angle_df[col].notna()
+            valid_angles = angle_df.loc[valid_mask, col].values
 
             if len(valid_angles) > 0:
                 velocities = self.calculate_angular_velocity(valid_angles, time_interval)
@@ -489,7 +547,22 @@ class BiomechanicsCalculator:
                 # Create series with original index
                 velocity_series = pd.Series(index=angle_df.index, dtype=float)
                 velocity_series.loc[valid_mask] = velocities
-                velocity_df[joint] = velocity_series
+
+                # Name the column with '_velocity' suffix (CRITICAL for HIPE module)
+                velocity_col = f"{col}_velocity"
+                velocity_df[velocity_col] = velocity_series
+
+                self.logger.debug(f"Created velocity column: {velocity_col}")
+
+        self.logger.info(f"Created {len(velocity_df.columns)} velocity columns")
+
+        # Verify velocity columns were created correctly
+        if len(velocity_df.columns) > 0:
+            sample_col = list(velocity_df.columns)[0]
+            self.logger.info(
+                f"Sample velocity column '{sample_col}' has {velocity_df[sample_col].notna().sum()} valid values")
+        else:
+            self.logger.warning("No velocity columns were created!")
 
         return velocity_df
 
@@ -746,8 +819,10 @@ class BiomechanicsCalculator:
             results['time_above'][joint] = time_above
 
             # Velocity categories if velocity data available
-            if joint in velocity_df.columns:
-                joint_vel = velocity_df[joint].dropna()
+            # Note: velocity_df columns have '_velocity' suffix
+            vel_col = f"{joint}_velocity"
+            if vel_col in velocity_df.columns:
+                joint_vel = velocity_df[vel_col].dropna()
                 if len(joint_vel) > 0:
                     results['velocity_categories'][joint] = self.calculate_velocity_categories(joint_vel)
 
@@ -835,35 +910,9 @@ class BiomechanicsCalculator:
                     char['max_velocity'] = float(np.abs(velocities).max())
                     char['movement_smoothness'] = self._calculate_smoothness(angles.values)
 
-            # FIX: Close the dictionary assignment
             characteristics[joint_name] = char
 
         return characteristics
-
-    def _calculate_smoothness(self, angles_array: np.ndarray) -> float:
-        """
-        Calculate movement smoothness using the standard deviation of acceleration.
-        A lower standard deviation indicates a smoother movement profile.
-
-        Args:
-            angles_array: Numpy array of sequential angle measurements.
-
-        Returns:
-            A smoothness score (higher is smoother, using inverted variance).
-        """
-        if len(angles_array) < 3:
-            return 0.0
-
-        # Calculate second derivative (acceleration)
-        acceleration = np.diff(angles_array, n=2)
-
-        # Avoid division by zero
-        std_accel = np.std(acceleration)
-        if std_accel < 1e-6:
-            return 100.0  # Perfectly smooth
-
-        # Return an inverted metric so higher = smoother
-        return float(1.0 / std_accel)
 
     def _calculate_smoothness(self, signal_data: np.ndarray) -> float:
         """Calculate movement smoothness using jerk metric."""
