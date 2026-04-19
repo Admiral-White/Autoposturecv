@@ -15,6 +15,7 @@ from .modules.hipe_module import HIPEModule
 from .adapters.rula_adapter import RULAFrameworkAdapter
 from .adapters.reba_adapter import REBAFrameworkAdapter
 from .adapters.ramp_adapter import RAMPFrameworkAdapter
+from .adapters.wergonomics_adapter import WergonomicsAdapter
 
 # Setup module logger
 logger = logging.getLogger(__name__)
@@ -39,7 +40,8 @@ class FrameworkRegistry:
         'HIPE': HIPEModule,
         'RULA': RULAFrameworkAdapter,
         'REBA': REBAFrameworkAdapter,
-        'RAMP': RAMPFrameworkAdapter
+        'RAMP': RAMPFrameworkAdapter,
+        'WERGONOMICS': WergonomicsAdapter
     }
 
     # Framework dependencies (if any)
@@ -48,6 +50,7 @@ class FrameworkRegistry:
         'RULA': [],  # No dependencies
         'REBA': [],  # No dependencies
         'RAMP': [],  # No dependencies
+        'WERGONOMICS': [],  # No dependencies
     }
 
     # Framework descriptions
@@ -55,7 +58,8 @@ class FrameworkRegistry:
         'HIPE': 'Research-grade exposure metrics (Arvidsson et al. 2021)',
         'RULA': 'Rapid Upper Limb Assessment - Upper body posture',
         'REBA': 'Rapid Entire Body Assessment - Whole body posture',
-        'RAMP': 'Risk Assessment and Management Process - Manual handling'
+        'RAMP': 'Risk Assessment and Management Process - Manual handling',
+        'WERGONOMICS': 'Industry-focused action level compliance (Wergonics AB)'
     }
 
     def __init__(self):

@@ -86,6 +86,14 @@ class FrameworkVisualizer:
                 'medium': '#f39c12',
                 'high': '#c0392b'
             },
+            'WERGONOMICS': {
+                'green': '#27ae60',
+                'yellow': '#f39c12',
+                'orange': '#e67e22',
+                'red': '#c0392b',
+                'compliant': '#27ae60',
+                'non_compliant': '#c0392b'
+            },
             'RULA': {
                 'acceptable': '#27ae60',
                 'investigate': '#f39c12',
@@ -145,6 +153,10 @@ class FrameworkVisualizer:
         if 'HIPE' in enabled_frameworks and 'HIPE' in frameworks_results:
             logger.info("Generating HIPE-specific visualizations...")
             self._generate_hipe_plots(frameworks_results['HIPE'])
+
+        if 'WERGONOMICS' in enabled_frameworks and 'WERGONOMICS' in frameworks_results:
+            logger.info("Generating Wergonomics-specific visualizations...")
+            self._generate_wergonomics_plots(frameworks_results['WERGONOMICS'])
 
         if 'RULA' in enabled_frameworks and 'RULA' in frameworks_results:
             logger.info("Generating RULA-specific visualizations...")
@@ -1016,6 +1028,291 @@ class FrameworkVisualizer:
 
         self._save_figure(fig, 'ramp_analysis')
 
+    def _generate_wergonomics_plots(self, werg_results: Dict) -> None:
+        """
+        Generate Wergonomics-specific visualizations.
+        
+        Args:
+            werg_results: Wergonomics framework results
+        """
+        logger.info("="*50)
+        logger.info("GENERATING WERGONOMICS VISUALIZATIONS")
+        logger.info("="*50)
+        
+        # 1. Compliance status overview
+        self._plot_wergonomics_compliance(werg_results)
+        
+        # 2. Risk zone heatmap
+        self._plot_wergonomics_risk_zones(werg_results)
+        
+        # 3. Arm elevation (same as HIPE but with compliance overlay)
+        metrics = werg_results.get('metrics', {})
+        if 'arm_elevation' in metrics:
+            self._plot_wergonomics_arm_elevation(metrics['arm_elevation'], 
+                                                  werg_results.get('action_levels', {}))
+        
+        # 4. Trunk flexion (same as HIPE but with compliance overlay)
+        if 'trunk_flexion' in metrics:
+            self._plot_wergonomics_trunk_flexion(metrics['trunk_flexion'],
+                                                  werg_results.get('action_levels', {}))
+    
+    def _plot_wergonomics_compliance(self, results: Dict) -> None:
+        """
+        Plot compliance status overview.
+        
+        Args:
+            results: Wergonomics results
+        """
+        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 6))
+        
+        action_levels = results.get('action_levels', {})
+        compliant = action_levels.get('compliant', True)
+        violations = action_levels.get('violations', [])
+        warnings = action_levels.get('warnings', [])
+        
+        # Left: Compliance status gauge
+        status_text = '✓ COMPLIANT' if compliant else '⚠️ NON-COMPLIANT'
+        status_color = self.colors['WERGONOMICS']['green'] if compliant else self.colors['WERGONOMICS']['red']
+        
+        ax1.text(0.5, 0.6, status_text, ha='center', va='center',
+                fontsize=24, fontweight='bold', color=status_color,
+                transform=ax1.transAxes)
+        
+        # Add counts
+        info_text = f"Violations: {len(violations)}\nWarnings: {len(warnings)}"
+        ax1.text(0.5, 0.3, info_text, ha='center', va='center',
+                fontsize=14, transform=ax1.transAxes)
+        
+        ax1.set_xlim(0, 1)
+        ax1.set_ylim(0, 1)
+        ax1.axis('off')
+        ax1.set_title('Compliance Status', fontsize=14, fontweight='bold')
+        
+        # Right: Violations and warnings breakdown
+        if violations or warnings:
+            categories = []
+            counts = []
+            colors = []
+            
+            if violations:
+                categories.append('Violations')
+                counts.append(len(violations))
+                colors.append(self.colors['WERGONOMICS']['red'])
+            
+            if warnings:
+                categories.append('Warnings')
+                counts.append(len(warnings))
+                colors.append(self.colors['WERGONOMICS']['orange'])
+            
+            bars = ax2.bar(categories, counts, color=colors, alpha=0.7)
+            ax2.set_ylabel('Count')
+            ax2.set_title('Action Level Issues', fontsize=12)
+            ax2.grid(True, alpha=0.3, axis='y')
+            
+            # Add value labels
+            for bar, count in zip(bars, counts):
+                height = bar.get_height()
+                ax2.text(bar.get_x() + bar.get_width()/2., height + 0.1,
+                        str(count), ha='center', va='bottom', fontsize=12, fontweight='bold')
+        else:
+            ax2.text(0.5, 0.5, '✓ No Issues Detected',
+                    ha='center', va='center', fontsize=16, color='green',
+                    transform=ax2.transAxes, fontweight='bold')
+            ax2.set_xlim(0, 1)
+            ax2.set_ylim(0, 1)
+            ax2.axis('off')
+            ax2.set_title('Action Level Issues', fontsize=12)
+        
+        plt.suptitle('Wergonomics: Compliance Overview',
+                    fontsize=16, fontweight='bold', y=0.98)
+        plt.tight_layout()
+        
+        self._save_figure(fig, 'wergonomics_compliance')
+    
+    def _plot_wergonomics_risk_zones(self, results: Dict) -> None:
+        """
+        Plot risk zone heatmap.
+        
+        Args:
+            results: Wergonomics results
+        """
+        risk_zones = results.get('risk_zones', {})
+        
+        if not risk_zones:
+            logger.warning("No risk zone data to plot")
+            return
+        
+        fig, ax = plt.subplots(figsize=(12, max(6, len(risk_zones) * 0.5)))
+        
+        # Group by risk level
+        zones_by_level = {'green': [], 'yellow': [], 'orange': [], 'red': []}
+        for joint, zone in risk_zones.items():
+            clean_joint = (joint.replace('_angle', '')
+                          .replace('left_', 'L ')
+                          .replace('right_', 'R ')
+                          .replace('shoulder_abduction', 'Shoulder'))
+            zones_by_level[zone].append(clean_joint)
+        
+        # Create horizontal bars
+        y_pos = 0
+        joint_positions = {}
+        
+        for zone_level in ['red', 'orange', 'yellow', 'green']:
+            joints = zones_by_level[zone_level]
+            for joint in joints:
+                joint_positions[joint] = y_pos
+                y_pos += 1
+        
+        # Plot bars
+        for joint, y in joint_positions.items():
+            # Find zone for this joint
+            zone = None
+            for z, joints in zones_by_level.items():
+                if joint in joints:
+                    zone = z
+                    break
+            
+            if zone:
+                color = self.colors['WERGONOMICS'][zone]
+                ax.barh(y, 1, color=color, alpha=0.7, height=0.8)
+                
+                # Add zone label
+                zone_labels = {
+                    'green': '🟢 Acceptable',
+                    'yellow': '🟡 Caution',
+                    'orange': '🟠 Warning',
+                    'red': '🔴 Critical'
+                }
+                ax.text(1.05, y, zone_labels[zone], va='center', fontsize=10)
+        
+        # Set joint labels
+        ax.set_yticks(list(joint_positions.values()))
+        ax.set_yticklabels(list(joint_positions.keys()))
+        ax.set_xlim(0, 1.5)
+        ax.set_xticks([])
+        ax.set_xlabel('')
+        ax.set_title('Wergonomics: Risk Zone Classification',
+                    fontsize=14, fontweight='bold')
+        
+        # Add legend
+        from matplotlib.patches import Patch
+        legend_elements = [
+            Patch(facecolor=self.colors['WERGONOMICS']['green'], label='🟢 Acceptable'),
+            Patch(facecolor=self.colors['WERGONOMICS']['yellow'], label='🟡 Caution'),
+            Patch(facecolor=self.colors['WERGONOMICS']['orange'], label='🟠 Warning'),
+            Patch(facecolor=self.colors['WERGONOMICS']['red'], label='🔴 Critical')
+        ]
+        ax.legend(handles=legend_elements, loc='lower right')
+        
+        plt.tight_layout()
+        
+        self._save_figure(fig, 'wergonomics_risk_zones')
+    
+    def _plot_wergonomics_arm_elevation(self, arm_data: Dict, action_levels: Dict) -> None:
+        """
+        Plot arm elevation with compliance indicators.
+        
+        Args:
+            arm_data: Arm elevation metrics
+            action_levels: Action level compliance data
+        """
+        fig, ax = plt.subplots(figsize=(12, 6))
+        
+        joints = []
+        time_30, time_60, time_90 = [], [], []
+        
+        for joint, thresholds in arm_data.items():
+            clean_joint = (joint.replace('_angle', '')
+                          .replace('left_', 'L ')
+                          .replace('right_', 'R ')
+                          .replace('shoulder_abduction', 'Shoulder'))
+            joints.append(clean_joint)
+            
+            time_30.append(float(thresholds.get(30, 0)))
+            time_60.append(float(thresholds.get(60, 0)))
+            time_90.append(float(thresholds.get(90, 0)))
+        
+        if not joints:
+            plt.close(fig)
+            return
+        
+        x = np.arange(len(joints))
+        width = 0.25
+        
+        bars30 = ax.bar(x - width, time_30, width, label='>30°', color='#3498db')
+        bars60 = ax.bar(x, time_60, width, label='>60°', color='#e67e22')
+        bars90 = ax.bar(x + width, time_90, width, label='>90°', color='#c0392b')
+        
+        # Add action level lines
+        ax.axhline(y=50, color='#2980b9', linestyle='--', alpha=0.7, label='Action 30° (50%)')
+        ax.axhline(y=10, color='#c0392b', linestyle='--', alpha=0.7, label='Action 60° (10%)')
+        
+        # Highlight non-compliant bars
+        flags = action_levels.get('flags', {})
+        for i, joint_orig in enumerate(arm_data.keys()):
+            if f"{joint_orig}_30_exceeded" in flags:
+                bars30[i].set_edgecolor('red')
+                bars30[i].set_linewidth(3)
+            if f"{joint_orig}_60_exceeded" in flags:
+                bars60[i].set_edgecolor('red')
+                bars60[i].set_linewidth(3)
+        
+        ax.set_xlabel('Joint')
+        ax.set_ylabel('Time Above Threshold (%)')
+        ax.set_title('Wergonomics: Arm Elevation Compliance\n(Arvidsson et al. 2021)',
+                    fontsize=14, fontweight='bold')
+        ax.set_xticks(x)
+        ax.set_xticklabels(joints, rotation=45, ha='right')
+        ax.legend(loc='upper right')
+        ax.grid(True, alpha=0.3, axis='y')
+        
+        plt.tight_layout()
+        
+        self._save_figure(fig, 'wergonomics_arm_elevation')
+    
+    def _plot_wergonomics_trunk_flexion(self, trunk_data: Dict, action_levels: Dict) -> None:
+        """
+        Plot trunk flexion with compliance indicators.
+        
+        Args:
+            trunk_data: Trunk flexion metrics
+            action_levels: Action level compliance data
+        """
+        fig, ax = plt.subplots(figsize=(10, 6))
+        
+        thresholds = [30, 45, 60, 90]
+        times = [trunk_data.get(t, 0) for t in thresholds]
+        
+        colors = ['#2ecc71', '#f1c40f', '#e67e22', '#c0392b']
+        bars = ax.bar([str(t) for t in thresholds], times, color=colors, alpha=0.8)
+        
+        # Add action level line
+        ax.axhline(y=12.5, color='red', linestyle='--', alpha=0.7, label='Action 45° (12.5%)')
+        
+        # Highlight non-compliant bar
+        flags = action_levels.get('flags', {})
+        if 'trunk_45_exceeded' in flags:
+            bars[1].set_edgecolor('red')  # 45° is index 1
+            bars[1].set_linewidth(3)
+        
+        # Add value labels
+        for bar, time in zip(bars, times):
+            height = bar.get_height()
+            if height > 0:
+                ax.text(bar.get_x() + bar.get_width()/2., height + 1,
+                       f'{time:.1f}%', ha='center', va='bottom', fontsize=10)
+        
+        ax.set_xlabel('Flexion Threshold')
+        ax.set_ylabel('Time Above Threshold (%)')
+        ax.set_title('Wergonomics: Trunk Flexion Compliance\n(Lind et al. 2020)',
+                    fontsize=14, fontweight='bold')
+        ax.legend(loc='upper right')
+        ax.grid(True, alpha=0.3, axis='y')
+        
+        plt.tight_layout()
+        
+        self._save_figure(fig, 'wergonomics_trunk_flexion')
+
     def _generate_combined_summary(self,
                                    frameworks_results: Dict,
                                    enabled_frameworks: List[str]) -> None:
@@ -1049,6 +1346,8 @@ class FrameworkVisualizer:
 
             if fw_name == 'HIPE':
                 self._plot_hipe_summary(ax, frameworks_results[fw_name])
+            elif fw_name == 'WERGONOMICS':
+                self._plot_wergonomics_summary(ax, frameworks_results[fw_name])
             elif fw_name == 'RULA':
                 self._plot_rula_summary(ax, frameworks_results[fw_name])
             elif fw_name == 'REBA':
@@ -1183,3 +1482,54 @@ class FrameworkVisualizer:
                 bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.5))
 
         ax.grid(True, alpha=0.3, axis='y')
+    
+    def _plot_wergonomics_summary(self, ax: plt.Axes, results: Dict) -> None:
+        """Plot Wergonomics summary on given axes."""
+        action_levels = results.get('action_levels', {})
+        risk_zones = results.get('risk_zones', {})
+        
+        compliant = action_levels.get('compliant', True)
+        violations = len(action_levels.get('violations', []))
+        warnings = len(action_levels.get('warnings', []))
+        
+        # Count risk zones
+        red_zones = sum(1 for z in risk_zones.values() if z == 'red')
+        orange_zones = sum(1 for z in risk_zones.values() if z == 'orange')
+        yellow_zones = sum(1 for z in risk_zones.values() if z == 'yellow')
+        green_zones = sum(1 for z in risk_zones.values() if z == 'green')
+        
+        # Create stacked bar for risk zones
+        categories = ['Risk Zones']
+        
+        bottom = 0
+        if red_zones > 0:
+            ax.bar(categories, [red_zones], bottom=bottom, color=self.colors['WERGONOMICS']['red'], 
+                  label=f'🔴 Critical ({red_zones})', alpha=0.8)
+            bottom += red_zones
+        if orange_zones > 0:
+            ax.bar(categories, [orange_zones], bottom=bottom, color=self.colors['WERGONOMICS']['orange'],
+                  label=f'🟠 Warning ({orange_zones})', alpha=0.8)
+            bottom += orange_zones
+        if yellow_zones > 0:
+            ax.bar(categories, [yellow_zones], bottom=bottom, color=self.colors['WERGONOMICS']['yellow'],
+                  label=f'🟡 Caution ({yellow_zones})', alpha=0.8)
+            bottom += yellow_zones
+        if green_zones > 0:
+            ax.bar(categories, [green_zones], bottom=bottom, color=self.colors['WERGONOMICS']['green'],
+                  label=f'🟢 OK ({green_zones})', alpha=0.8)
+        
+        # Add compliance status text
+        status_text = '✓ COMPLIANT' if compliant else '⚠️ NON-COMPLIANT'
+        status_color = 'green' if compliant else 'red'
+        
+        ax.text(0.5, 0.95, status_text, transform=ax.transAxes,
+               ha='center', fontsize=11, fontweight='bold', color=status_color)
+        
+        # Add violations/warnings count
+        if violations > 0 or warnings > 0:
+            ax.text(0.5, 0.85, f'Issues: {violations} violations, {warnings} warnings',
+                   transform=ax.transAxes, ha='center', fontsize=9, color='red')
+        
+        ax.set_ylabel('Body Regions')
+        ax.legend(loc='lower right', fontsize=7)
+        ax.set_ylim(0, max(len(risk_zones), 1) * 1.1)

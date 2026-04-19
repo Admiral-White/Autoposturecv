@@ -84,7 +84,8 @@ def get_enabled_frameworks(args) -> List[str]:
         'hipe': 'HIPE',
         'rula': 'RULA',
         'reba': 'REBA',
-        'ramp': 'RAMP'
+        'ramp': 'RAMP',
+        'wergonomics': 'WERGONOMICS'
     }
 
     for flag_name, framework_name in framework_flags.items():
@@ -93,8 +94,8 @@ def get_enabled_frameworks(args) -> List[str]:
 
     # Handle --all-frameworks flag
     if hasattr(args, 'all_frameworks') and args.all_frameworks:
-        enabled = ['HIPE', 'RULA', 'REBA', 'RAMP']
-        print("📊 Enabling all frameworks: HIPE, RULA, REBA, RAMP")
+        enabled = ['HIPE', 'RULA', 'REBA', 'RAMP', 'WERGONOMICS']
+        print("📊 Enabling all frameworks: HIPE, RULA, REBA, RAMP, WERGONOMICS")
 
     # Default to HIPE-only if nothing specified and not using old flag
     if not enabled and not (hasattr(args, 'research_metrics') and args.research_metrics):
@@ -492,6 +493,20 @@ def execute_analyze(args, config, logger):
         except Exception as e:
             logger.error(f"❌ HIPE report generation failed: {e}")
 
+    # Generate Wergonomics report if enabled
+    if 'WERGONOMICS' in enabled_frameworks and 'WERGONOMICS' in results.get('frameworks', {}):
+        try:
+            from src.reporting.wergonomics_reporter import WergonomicsReporter
+            reporter = WergonomicsReporter(str(dirs['reports']))
+            report_path = reporter.generate_report(
+                werg_results=results['frameworks']['WERGONOMICS'],
+                subject_id=video_path.stem,
+                figures_dir=str(dirs['figures']) if args.visualize else None
+            )
+            logger.info(f"✅ Wergonomics report saved to: {report_path}")
+        except Exception as e:
+            logger.error(f"❌ Wergonomics report generation failed: {e}")
+
     # Generate RAMP report if requested (backward compatibility)
     if args.ramp_report:
         try:
@@ -507,7 +522,7 @@ def execute_analyze(args, config, logger):
             logger.error(f"❌ RAMP report generation failed: {e}")
 
     # Export research data for statistical analysis
-    if 'HIPE' in enabled_frameworks:
+    if 'HIPE' in enabled_frameworks or 'WERGONOMICS' in enabled_frameworks:
         orchestrator.export_for_statistics(str(dirs['root']))
         logger.info(f"📊 Research exports saved to: {dirs['research']}")
 
@@ -688,6 +703,7 @@ def execute_visualize(args, config, logger):
 def execute_report(args, config, logger):
     """Execute report generation command with framework support."""
     from src.reporting.hipe_reporter import HIPEReporter
+    from src.reporting.wergonomics_reporter import WergonomicsReporter
 
     data_file = Path(args.data)
     if not data_file.exists():
@@ -714,6 +730,19 @@ def execute_report(args, config, logger):
             figures_dir=args.figures
         )
         logger.info(f"✅ HIPE report saved to: {report_file}")
+
+    elif args.framework == 'WERGONOMICS':
+        if 'WERGONOMICS' not in results.get('frameworks', {}):
+            logger.error("No Wergonomics data found in results")
+            return 1
+
+        reporter = WergonomicsReporter(str(output_path.parent))
+        report_file = reporter.generate_report(
+            werg_results=results['frameworks']['WERGONOMICS'],
+            subject_id=data_file.stem.replace('_analysis_results', ''),
+            figures_dir=args.figures
+        )
+        logger.info(f"✅ Wergonomics report saved to: {report_file}")
 
     elif args.framework == 'RAMP':
         # Backward compatibility
@@ -838,8 +867,10 @@ EXAMPLES:
                                  help='Enable REBA assessment')
     framework_group.add_argument('--ramp', action='store_true',
                                  help='Enable RAMP assessment')
+    framework_group.add_argument('--wergonomics', action='store_true',
+                                 help='Enable Wergonomics industry compliance')
     framework_group.add_argument('--all-frameworks', action='store_true',
-                                 help='Enable all frameworks (HIPE, RULA, REBA, RAMP)')
+                                 help='Enable all frameworks (HIPE, RULA, REBA, RAMP, WERGONOMICS)')
 
     # Backward compatibility
     framework_group.add_argument('--research-metrics', action='store_true',
@@ -880,6 +911,7 @@ EXAMPLES:
     batch_parser.add_argument('--rula', action='store_true', help='Enable RULA')
     batch_parser.add_argument('--reba', action='store_true', help='Enable REBA')
     batch_parser.add_argument('--ramp', action='store_true', help='Enable RAMP')
+    batch_parser.add_argument('--wergonomics', action='store_true', help='Enable Wergonomics')
     batch_parser.add_argument('--all-frameworks', action='store_true',
                               help='Enable all frameworks')
 
@@ -894,7 +926,7 @@ EXAMPLES:
     viz_parser.add_argument('--output', '-o', type=str, default='./figures',
                             help='Output directory for figures')
     viz_parser.add_argument('--frameworks', nargs='+',
-                            choices=['HIPE', 'RULA', 'REBA', 'RAMP', 'ALL'],
+                            choices=['HIPE', 'RULA', 'REBA', 'RAMP', 'WERGONOMICS', 'ALL'],
                             default=['ALL'], help='Frameworks to visualize')
 
     # ==================================================================
@@ -906,7 +938,7 @@ EXAMPLES:
                                help='Path to analysis results JSON file')
     report_parser.add_argument('--output', '-o', type=str, default='report.pdf',
                                help='Output PDF file path')
-    report_parser.add_argument('--framework', choices=['HIPE', 'RAMP', 'combined', 'standard'],
+    report_parser.add_argument('--framework', choices=['HIPE', 'RAMP', 'WERGONOMICS', 'combined', 'standard'],
                                default='standard', help='Framework to report')
     report_parser.add_argument('--figures', type=str,
                                help='Directory containing figures to include')
