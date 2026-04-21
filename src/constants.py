@@ -344,24 +344,81 @@ TIME_PROPORTION_THRESHOLDS = [20, 30, 45, 60]
 PERCENTILE_LEVELS = [50, 90, 95]
 
 # ======================================================================
-# ORIGINAL JOINT DEFINITIONS (Unchanged)
+# JOINT ANGLE DEFINITIONS - MULTIPLE TYPES
 # ======================================================================
+# AutoPostureCV supports THREE types of angle measurements:
+#
+# 1. JOINT ANGLES (3-point): Measure joint flexion/extension
+#    - Example: Elbow angle = shoulder→elbow→wrist
+#    - Use case: RULA, REBA, joint stress analysis
+#    - Range: 0-180° (0=straight, 180=fully bent)
+#
+# 2. SEGMENT ANGLES (2-point): Measure segment orientation from gravity
+#    - Example: Arm elevation = upper arm segment angle from vertical
+#    - Use case: HIPE, Wergonomics, action level compliance
+#    - Range: 0-180° (0=hanging down, 90=horizontal, 180=overhead)
+#
+# 3. CALIBRATED ANGLES: Any angle relative to neutral reference posture
+#    - Deviation from worker's natural posture
+#    - Use case: Individual assessment, intervention tracking
+# ======================================================================
+
+# JOINT ANGLES - 3-point angles measuring joint flexion
+JOINT_ANGLES = {
+    'left_elbow': ('left_shoulder', 'left_elbow', 'left_wrist'),
+    'right_elbow': ('right_shoulder', 'right_elbow', 'right_wrist'),
+    'left_wrist': ('left_elbow', 'left_wrist', 'left_index'),
+    'right_wrist': ('right_elbow', 'right_wrist', 'right_index'),
+    'left_hip': ('left_shoulder', 'left_hip', 'left_knee'),
+    'right_hip': ('right_shoulder', 'right_hip', 'right_knee'),
+    'left_knee': ('left_hip', 'left_knee', 'left_ankle'),
+    'right_knee': ('right_hip', 'right_knee', 'right_ankle'),
+    'left_ankle': ('left_knee', 'left_ankle', 'left_foot_index'),
+    'right_ankle': ('right_knee', 'right_ankle', 'right_foot_index'),
+    'left_shoulder_abduction': ('left_hip', 'left_shoulder', 'left_elbow'),
+    'right_shoulder_abduction': ('right_hip', 'right_shoulder', 'right_elbow'),
+}
+
+# SEGMENT ANGLES - 2-point angles measuring segment orientation
+# These measure body segment angles relative to gravity/reference vectors
+SEGMENT_ANGLES = {
+    # Arm elevation: Upper arm segment angle from vertical (gravity-based)
+    # 0° = arm hanging down, 90° = horizontal, 180° = overhead
+    'left_arm_elevation': ('left_shoulder', 'left_elbow'),
+    'right_arm_elevation': ('right_shoulder', 'right_elbow'),
+    
+    # Trunk inclination: Trunk segment angle from vertical
+    # Positive = forward lean, Negative = backward lean, 0° = upright
+    'trunk_inclination': ('hip_center', 'shoulder_center'),
+    
+    # Neck inclination: Neck segment angle from vertical
+    'neck_inclination': ('shoulder_center', 'nose'),
+    
+    # Upper arms (legacy): For backward compatibility
+    'upper_arms': ('shoulder_center', 'left_shoulder', 'left_elbow'),
+}
+
+# LEGACY JOINT_PAIRS - Maintains backward compatibility
+# Combines both joint and segment angles
 JOINT_PAIRS = {
-    'neck': ('shoulder_center', 'nose'),  # 2-point
-    'trunk': ('hip_center', 'shoulder_center'),  # 2-point
-    'left_elbow': ('left_shoulder', 'left_elbow', 'left_wrist'),  # 3-point
-    'right_elbow': ('right_shoulder', 'right_elbow', 'right_wrist'),  # 3-point
-    'left_wrist': ('left_elbow', 'left_wrist', 'left_index'),  # 3-point
-    'right_wrist': ('right_elbow', 'right_wrist', 'right_index'),  # 3-point
-    'left_hip': ('left_shoulder', 'left_hip', 'left_knee'),  # 3-point
-    'right_hip': ('right_shoulder', 'right_hip', 'right_knee'),  # 3-point
-    'left_knee': ('left_hip', 'left_knee', 'left_ankle'),  # 3-point
-    'right_knee': ('right_hip', 'right_knee', 'right_ankle'),  # 3-point
-    'left_ankle': ('left_knee', 'left_ankle', 'left_foot_index'),  # 3-point
-    'right_ankle': ('right_knee', 'right_ankle', 'right_foot_index'),  # 3-point
-    'left_shoulder_abduction': ('left_hip', 'left_shoulder', 'left_elbow'),  # 3-point
-    'right_shoulder_abduction': ('right_hip', 'right_shoulder', 'right_elbow'),  # 3-point
-    'upper_arms': ('shoulder_center', 'left_shoulder', 'left_elbow'),  # 3-point
+    # Segment angles (2-point)
+    'neck': ('shoulder_center', 'nose'),
+    'trunk': ('hip_center', 'shoulder_center'),
+    'upper_arms': ('shoulder_center', 'left_shoulder', 'left_elbow'),
+    
+    # Joint angles (3-point)
+    'left_elbow': ('left_shoulder', 'left_elbow', 'left_wrist'),
+    'right_elbow': ('right_shoulder', 'right_elbow', 'right_wrist'),
+    'left_wrist': ('left_elbow', 'left_wrist', 'left_index'),
+    'right_wrist': ('right_elbow', 'right_wrist', 'right_index'),
+    'left_hip': ('left_shoulder', 'left_hip', 'left_knee'),
+    'right_hip': ('right_shoulder', 'right_hip', 'right_knee'),
+    'left_knee': ('left_hip', 'left_knee', 'left_ankle'),
+    'right_knee': ('right_hip', 'right_knee', 'right_ankle'),
+    'left_ankle': ('left_knee', 'left_ankle', 'left_foot_index'),
+    'right_ankle': ('right_knee', 'right_ankle', 'right_foot_index'),
+    'left_shoulder_abduction': ('left_hip', 'left_shoulder', 'left_elbow'),
+    'right_shoulder_abduction': ('right_hip', 'right_shoulder', 'right_elbow'),
 }
 
 JOINT_CATEGORIES = {
@@ -372,21 +429,40 @@ JOINT_CATEGORIES = {
     'lower_left': ['left_hip', 'left_knee', 'left_ankle']
 }
 
+# Classification of angle types
 THREE_POINT_JOINTS = [
     'left_elbow', 'right_elbow',
     'left_wrist', 'right_wrist',
     'left_hip', 'right_hip',
     'left_knee', 'right_knee',
     'left_ankle', 'right_ankle',
-    'left_shoulder_abduction', 'right_shoulder_abduction'
+    'left_shoulder_abduction', 'right_shoulder_abduction',
+    'upper_arms'  # 3-point for legacy
 ]
 
-TWO_POINT_JOINTS = ['neck', 'trunk', 'upper_arms']
+TWO_POINT_JOINTS = ['neck', 'trunk']
 
+# SEGMENT ANGLE JOINTS - Use gravity-based reference
+SEGMENT_ANGLE_JOINTS = [
+    'left_arm_elevation',
+    'right_arm_elevation',
+    'trunk_inclination',
+    'neck_inclination'
+]
+
+# REFERENCE VECTORS for segment angles
+# These define the reference direction for 2-point angle calculations
 REFERENCE_VECTORS = {
-    'neck': (0, 1, 0),
-    'trunk': (0, 1, 0),
-    'upper_arms': (0, -1, 0)
+    # Legacy 2-point joints (camera-relative)
+    'neck': (0, 1, 0),  # Vertical upward
+    'trunk': (0, 1, 0),  # Vertical upward
+    
+    # Segment angles (gravity-based)
+    # Note: Gravity vector is estimated from pose, not fixed
+    'left_arm_elevation': 'gravity',  # Use estimated gravity vector
+    'right_arm_elevation': 'gravity',
+    'trunk_inclination': 'gravity',
+    'neck_inclination': 'gravity',
 }
 
 # ======================================================================
@@ -581,6 +657,56 @@ print(f"TWO_POINT_JOINTS: {TWO_POINT_JOINTS}")
 validate_research_thresholds()
 
 # ======================================================================
+# ANGLE TYPE METADATA
+# ======================================================================
+ANGLE_TYPE_METADATA = {
+    'joint_angles': {
+        'description': 'Joint flexion/extension angles (3-point)',
+        'use_cases': ['RULA', 'REBA', 'joint stress analysis'],
+        'range': '0-180°',
+        'zero_reference': 'Anatomical straight position',
+        'joints': list(JOINT_ANGLES.keys())
+    },
+    'segment_angles': {
+        'description': 'Segment orientation angles from gravity (2-point)',
+        'use_cases': ['HIPE', 'Wergonomics', 'action level compliance'],
+        'range': '0-180° (elevation) or -90° to +90° (inclination)',
+        'zero_reference': 'Gravity-based (vertical)',
+        'joints': SEGMENT_ANGLE_JOINTS
+    },
+    'legacy_angles': {
+        'description': 'Original angle definitions (backward compatibility)',
+        'use_cases': ['Existing reports', 'legacy systems'],
+        'range': 'Varies by joint',
+        'zero_reference': 'Camera-relative',
+        'joints': ['neck', 'trunk', 'upper_arms']
+    }
+}
+
+# ======================================================================
+# VALIDATION THRESHOLDS
+# ======================================================================
+VALIDATION_THRESHOLDS = {
+    'arm_elevation': {
+        'arms_at_sides': (0, 15),      # Expected range when arms hanging
+        'arms_horizontal': (80, 100),   # Expected range when arms horizontal
+        'arms_overhead': (160, 180),    # Expected range when arms overhead
+    },
+    'trunk_inclination': {
+        'standing_upright': (-10, 10),  # Expected range when standing
+        'bent_45_forward': (40, 50),    # Expected range when bent forward
+        'leaning_backward': (-30, -10), # Expected range when leaning back
+    },
+    'accuracy_targets': {
+        'mae_arm_elevation': 10.0,      # Mean Absolute Error target (degrees)
+        'mae_trunk_inclination': 5.0,   # Mean Absolute Error target (degrees)
+        'correlation_min': 0.8,         # Minimum correlation with IMU data
+        'bias_max': 5.0,                # Maximum systematic bias (degrees)
+        'percentile_agreement': 15.0,   # Max difference in percentiles (%)
+    }
+}
+
+# ======================================================================
 # COMPREHENSIVE EXPORTS
 # ======================================================================
 __all__ = [
@@ -601,12 +727,16 @@ __all__ = [
     'TIME_PROPORTION_THRESHOLDS',
     'PERCENTILE_LEVELS',
 
-    # Joint definitions
+    # Joint definitions - NEW
     'JOINT_PAIRS',
+    'JOINT_ANGLES',
+    'SEGMENT_ANGLES',
     'JOINT_CATEGORIES',
     'THREE_POINT_JOINTS',
     'TWO_POINT_JOINTS',
+    'SEGMENT_ANGLE_JOINTS',
     'REFERENCE_VECTORS',
+    'ANGLE_TYPE_METADATA',
 
     # Research thresholds
     'ARM_ELEVATION_THRESHOLDS',
@@ -618,6 +748,9 @@ __all__ = [
     'VELOCITY_ACTION_MEDIAN',
     'ACTION_LEVELS',
     'RESEARCH_THRESHOLDS',
+
+    # Validation
+    'VALIDATION_THRESHOLDS',
 
     # Conversion utilities
     'velocity_accelerometer_to_gyroscope',
