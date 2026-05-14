@@ -104,6 +104,59 @@ class ResearchExposureAnalyzer:
 
         return results
 
+    def calculate_time_in_bins(self, angle_series: pd.Series,
+                               thresholds: List[float]) -> Dict[str, float]:
+        """
+        Calculate percentage of time in discrete angle bins (sums to 100%).
+
+        This provides a complementary view to cumulative thresholds by showing
+        the exact time distribution across angle ranges.
+
+        Args:
+            angle_series: Series of angle values
+            thresholds: List of threshold angles in degrees (must be sorted)
+
+        Returns:
+            Dictionary mapping bin ranges to percentage of time in that bin.
+            Keys are formatted as "0-20", "20-30", "30-45", etc.
+            Values sum to 100%.
+        """
+        if angle_series.empty or len(angle_series) == 0:
+            return {}
+
+        total_samples = len(angle_series)
+        results = {}
+
+        # Sort thresholds to ensure proper binning
+        sorted_thresholds = sorted(thresholds)
+
+        # Create bins: [0, thresh1), [thresh1, thresh2), ..., [threshN, inf)
+        for i in range(len(sorted_thresholds)):
+            if i == 0:
+                # First bin: 0 to first threshold
+                lower = 0
+                upper = sorted_thresholds[i]
+                count = ((angle_series >= lower) & (angle_series < upper)).sum()
+                bin_key = f"0-{int(upper)}"
+            else:
+                # Middle bins: threshold[i-1] to threshold[i]
+                lower = sorted_thresholds[i - 1]
+                upper = sorted_thresholds[i]
+                count = ((angle_series >= lower) & (angle_series < upper)).sum()
+                bin_key = f"{int(lower)}-{int(upper)}"
+
+            percentage = (count / total_samples) * 100.0
+            results[bin_key] = round(percentage, 2)
+
+        # Last bin: last threshold to infinity
+        lower = sorted_thresholds[-1]
+        count = (angle_series >= lower).sum()
+        bin_key = f"{int(lower)}+"
+        percentage = (count / total_samples) * 100.0
+        results[bin_key] = round(percentage, 2)
+
+        return results
+
     def calculate_angle_percentiles(self, angle_series: pd.Series,
                                    percentiles: List[int] = None) -> Dict[int, float]:
         """
@@ -348,6 +401,13 @@ class ResearchExposureAnalyzer:
 
         arm_joints = ['upper_arms', 'left_elbow', 'right_elbow', 'left_shoulder', 'right_shoulder']
         trunk_joints = ['trunk']
+        neck_joints = ['neck']
+        
+        # Joints to track velocity for (arm, trunk, and neck)
+        velocity_tracked_joints = arm_joints + trunk_joints + neck_joints
+        
+        self.logger.info(f"Velocity tracked joints: {velocity_tracked_joints}")
+        self.logger.info(f"Angle columns in DataFrame: {[col for col in angles_df.columns if col.endswith('_angle')]}")
 
         # Determine a safe interpolation limit (e.g., 0.5 seconds of missing data)
         # If FPS is 30, this allows interpolating gaps of up to 15 frames.
@@ -358,6 +418,7 @@ class ResearchExposureAnalyzer:
                 continue
 
             joint_name = joint.replace('_angle', '')
+            self.logger.debug(f"Processing joint: {joint_name}")
 
             # FIXED: Interpolate small gaps to maintain time-domain integrity,
             # then drop the remaining unfillable NaNs (massive occlusions).
@@ -368,6 +429,7 @@ class ResearchExposureAnalyzer:
             ).dropna()
 
             if len(angle_series) == 0:
+                self.logger.debug(f"  Skipping {joint_name} - no valid angle data")
                 continue
 
             if joint_name in arm_joints or 'shoulder' in joint_name or 'arm' in joint_name:
@@ -378,25 +440,36 @@ class ResearchExposureAnalyzer:
                 thresholds = self.trunk_flexion_thresholds
                 neutral_max = self.trunk_neutral_max
                 target_dict = 'trunk_flexion'
+            elif joint_name in neck_joints:
+                # Neck uses trunk thresholds (similar flexion patterns)
+                thresholds = self.trunk_flexion_thresholds
+                neutral_max = self.trunk_neutral_max
+                target_dict = None  # Don't add to arm/trunk categories
             else:
                 continue
 
-            # Calculate time above thresholds
-            time_above = self.calculate_time_above_thresholds(angle_series, thresholds)
-            results[target_dict][joint_name] = time_above
+            # Calculate time above thresholds (only for arm/trunk, not neck)
+            if target_dict is not None:
+                time_above = self.calculate_time_above_thresholds(angle_series, thresholds)
+                results[target_dict][joint_name] = time_above
 
-            # Calculate percentiles
+                # NEW: Calculate discrete bins (sums to 100%)
+                time_bins = self.calculate_time_in_bins(angle_series, thresholds)
+                results.setdefault(f'{target_dict}_bins', {})[joint_name] = time_bins
+
+            # Calculate percentiles (for all joints including neck)
             percentiles = self.calculate_angle_percentiles(angle_series, [10, 50, 90])
             results.setdefault('percentiles', {})[joint_name] = percentiles
 
-            # Calculate recovery metrics (now with preserved time deltas)
+            # Calculate recovery metrics (for all joints including neck)
             recovery = self.calculate_neutral_recovery_frequency(
                 angle_series, neutral_max, min_duration_seconds=3.0
             )
             results['recovery_metrics'][joint_name] = recovery
 
-            # Calculate velocity metrics if available
-            if velocity_df is not None:
+            # Calculate velocity metrics if available (for arm, trunk, AND neck)
+            if velocity_df is not None and joint_name in velocity_tracked_joints:
+                self.logger.debug(f"  {joint_name} is in velocity_tracked_joints - checking for velocity data")
                 vel_col_candidates = [
                     f'{joint_name}_angle_velocity',
                     f'{joint}_velocity',
@@ -406,18 +479,33 @@ class ResearchExposureAnalyzer:
                 vel_series = None
                 for vel_col in vel_col_candidates:
                     if vel_col in velocity_df.columns:
+                        self.logger.debug(f"    Found velocity column: {vel_col}")
                         # Apply the same interpolation safety to velocity
                         vel_series = velocity_df[vel_col].interpolate(
                             method='linear', limit=interp_limit
                         ).dropna()
                         break
+                    else:
+                        self.logger.debug(f"    Velocity column not found: {vel_col}")
 
                 if vel_series is not None and len(vel_series) > 0:
+                    self.logger.info(f"  ✓ Adding velocity metrics for {joint_name}")
                     vel_categories = self.calculate_velocity_categories(vel_series)
                     results['velocity_metrics'][joint_name] = vel_categories
 
-                    median_vel = float(np.percentile(vel_series.abs(), 50))
-                    results.setdefault('median_velocities', {})[joint_name] = median_vel
+                    # Calculate velocity percentiles (p50, p90)
+                    vel_p50 = float(np.percentile(vel_series.abs(), 50))
+                    vel_p90 = float(np.percentile(vel_series.abs(), 90))
+                    
+                    results.setdefault('velocity_percentiles', {})[joint_name] = {
+                        'p50': vel_p50,
+                        'p90': vel_p90
+                    }
+                    results.setdefault('median_velocities', {})[joint_name] = vel_p50
+                else:
+                    self.logger.warning(f"  ✗ No velocity data found for {joint_name}")
+            elif joint_name in velocity_tracked_joints:
+                self.logger.warning(f"  ✗ {joint_name} should have velocity but velocity_df is None")
 
         # Calculate summary metrics for action level checking
         summary_metrics = {}
@@ -2142,21 +2230,28 @@ class ErgonomicAnalyzer:
         if self.research_analyzer:
             logger.debug("Performing research-aligned exposure analysis")
             try:
-                # Create velocity DataFrame if not already done by movement analysis
-                # We need to calculate velocities for research metrics
-                velocity_df = None
-
-                # Check if we have velocity columns already
+                # FIXED: Calculate velocities if not already present
                 velocity_cols = [col for col in angles_df.columns if col.endswith('_velocity')]
+                
                 if velocity_cols:
                     # Extract existing velocity columns
                     velocity_df = angles_df[velocity_cols]
+                    logger.debug(f"Using existing {len(velocity_cols)} velocity columns")
+                    logger.debug(f"Velocity columns: {velocity_cols[:5]}...")  # Show first 5
+                    logger.debug(f"'neck_angle_velocity' in velocity_df: {'neck_angle_velocity' in velocity_df.columns}")
                 else:
-                    # Need to calculate velocities - we'll use a simple approach
-                    # This would ideally use biomechanics calculator, but we don't have it here
-                    # For now, we'll pass None and let research_analyzer work without velocities
-                    # In practice, velocities should be pre-calculated before calling this method
-                    pass
+                    # Calculate velocities using biomechanics calculator
+                    logger.info("Velocity columns not found - calculating velocities")
+                    from .biomechanics import BiomechanicsCalculator
+                    
+                    bio_calc = BiomechanicsCalculator(self.config)
+                    velocity_df = bio_calc.calculate_velocity_series(angles_df, fps)
+                    
+                    # Merge velocities into angles_df for future use
+                    for col in velocity_df.columns:
+                        angles_df[col] = velocity_df[col]
+                    
+                    logger.info(f"Calculated {len(velocity_df.columns)} velocity columns")
 
                 # Pass both angles and velocities to research analyzer
                 research_results = self.research_analyzer.analyze_joint_exposure(
@@ -2164,6 +2259,7 @@ class ErgonomicAnalyzer:
                 )
                 results['research_analysis'] = research_results
                 results['metadata']['research_metrics_enabled'] = True
+                results['metadata']['has_velocity_data'] = len(velocity_df.columns) > 0
 
                 # Add action level flags to metadata for quick reference
                 if 'action_level_flags' in research_results:
@@ -2175,7 +2271,7 @@ class ErgonomicAnalyzer:
                         logger.info(f"Action levels exceeded: {', '.join(exceeded)}")
 
             except Exception as e:
-                logger.error(f"Research exposure analysis failed: {e}")
+                logger.error(f"Research exposure analysis failed: {e}", exc_info=True)
                 results['research_analysis'] = {'error': str(e)}
 
         # Generate recommendations if enabled

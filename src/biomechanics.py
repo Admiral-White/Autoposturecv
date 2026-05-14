@@ -180,65 +180,55 @@ class BiomechanicsCalculator:
     def estimate_gravity_vector(self, landmarks: Dict) -> np.ndarray:
         """
         Estimate gravity vector from pose landmarks.
-        
-        Uses the body vertical axis (hip_center to shoulder_center) as
-        an approximation of the gravity direction. This assumes the person
-        is standing or sitting upright.
-        
+
+        CRITICAL: For trunk inclination, we CANNOT use the trunk itself to estimate
+        gravity, as this creates a circular dependency (trunk parallel to itself = 0°).
+
+        Instead, use a FIXED vertical reference based on camera orientation.
+
         Args:
             landmarks: Dictionary of landmark coordinates
-            
+
         Returns:
             Normalized gravity vector (3D numpy array)
         """
-        # Method 1: Use hip-to-shoulder as body vertical
-        if 'hip_center' in landmarks and 'shoulder_center' in landmarks:
-            hip = np.array(landmarks['hip_center'])
-            shoulder = np.array(landmarks['shoulder_center'])
-            
-            # Gravity points from head to feet (opposite of body vertical)
-            body_vertical = shoulder - hip
-            gravity = -body_vertical
-            
-            norm = np.linalg.norm(gravity)
-            if norm > 1e-6:
-                return gravity / norm
-        
-        # Fallback: Assume standard camera orientation (Y-axis down)
-        return np.array([0, -1, 0])
+        # FIXED: Use standard camera orientation (Y-axis down = gravity)
+        # MediaPipe coordinates: Y increases downward, so gravity is positive Y
+        # This assumes camera is level and person is roughly upright in frame
+        return np.array([0, 1, 0])  # Gravity points downward (positive Y)
 
     def calculate_arm_elevation(self, shoulder: Tuple[float, float, float],
-                               elbow: Tuple[float, float, float],
-                               gravity_vector: np.ndarray) -> float:
+                                elbow: Tuple[float, float, float],
+                                gravity_vector: np.ndarray) -> float:
         """
         Calculate arm elevation angle from vertical (gravity-based).
-        
+
         This measures the upper arm segment angle from the vertical (hanging down)
         position, matching IMU-based measurement methodology.
-        
+
         Angle Definition:
         - 0°: Arm hanging straight down at side
         - 90°: Arm horizontal (perpendicular to gravity)
         - 180°: Arm pointing straight up overhead
-        
+
         Args:
             shoulder: Shoulder landmark (x, y, z)
             elbow: Elbow landmark (x, y, z)
             gravity_vector: Estimated gravity direction (normalized)
-            
+
         Returns:
             Arm elevation angle in degrees (0-180°)
         """
         # Calculate upper arm vector (shoulder to elbow)
         arm_vector = np.array(elbow) - np.array(shoulder)
-        
+
         # Normalize
         arm_norm = np.linalg.norm(arm_vector)
         if arm_norm < 1e-6:
             return 0.0
-        
+
         arm_unit = arm_vector / arm_norm
-        
+
         # Calculate angle from gravity vector
         # When arm hangs down, it aligns with gravity (parallel)
         # When arm is horizontal, it's perpendicular to gravity
@@ -246,99 +236,134 @@ class BiomechanicsCalculator:
         cos_angle = np.dot(arm_unit, gravity_vector)
         cos_angle = np.clip(cos_angle, -1.0, 1.0)
         angle_from_gravity = np.degrees(np.arccos(cos_angle))
-        
+
         # The angle_from_gravity gives us:
         # - 0° when arm aligns with gravity (hanging down)
         # - 90° when arm is perpendicular to gravity (horizontal)
         # - 180° when arm is opposite to gravity (pointing up)
         # This is already the elevation angle we want!
         elevation = angle_from_gravity
-        
+
         return elevation
 
     def calculate_trunk_inclination(self, hip_center: Tuple[float, float, float],
-                                   shoulder_center: Tuple[float, float, float],
-                                   gravity_vector: np.ndarray) -> float:
+                                    shoulder_center: Tuple[float, float, float],
+                                    gravity_vector: np.ndarray) -> float:
         """
         Calculate trunk inclination angle from vertical (gravity-based).
-        
+
         This measures trunk forward/backward lean relative to vertical,
         matching IMU-based measurement methodology.
-        
+
         Angle Definition:
         - Negative: Backward lean (extension)
         - 0°: Upright standing
         - Positive: Forward lean (flexion)
-        
+
         Args:
             hip_center: Hip center landmark (x, y, z)
             shoulder_center: Shoulder center landmark (x, y, z)
             gravity_vector: Estimated gravity direction (normalized)
-            
+
         Returns:
             Trunk inclination angle in degrees (-90° to +90°)
         """
         # Calculate trunk vector (hip to shoulder)
         trunk_vector = np.array(shoulder_center) - np.array(hip_center)
-        
+
+        # DEBUG: Log raw coordinates
+        self.logger.debug(f"Hip: {hip_center}, Shoulder: {shoulder_center}")
+        self.logger.debug(f"Trunk vector: {trunk_vector}")
+
         # Normalize
         trunk_norm = np.linalg.norm(trunk_vector)
         if trunk_norm < 1e-6:
+            self.logger.debug("Trunk vector too small, returning 0°")
             return 0.0
-        
+
         trunk_unit = trunk_vector / trunk_norm
-        
+
         # Calculate angle from vertical (opposite of gravity)
         vertical = -gravity_vector
         cos_angle = np.dot(trunk_unit, vertical)
         cos_angle = np.clip(cos_angle, -1.0, 1.0)
         angle_from_vertical = np.degrees(np.arccos(cos_angle))
-        
-        # Determine forward/backward lean
-        # Use cross product to determine direction
-        # If trunk is tilted forward (positive x), inclination is positive
-        # If trunk is tilted backward (negative x), inclination is negative
-        
-        # For 2D case (z=0), we can use x-component directly
-        # For 3D case, we need to project onto sagittal plane
-        
-        # Simple approach: Use x-component of trunk vector
-        # Positive x = forward, negative x = backward
-        forward_component = trunk_vector[0]
-        
-        # If angle from vertical is very small (<10°), consider it upright
-        if angle_from_vertical < 10:
-            inclination = 0.0
-        elif abs(forward_component) < 1e-6:
-            # Perfectly upright or lateral lean (no forward/backward component)
-            inclination = 0.0
-        elif forward_component > 0:  # Forward lean
-            inclination = angle_from_vertical
-        else:  # Backward lean
-            inclination = -angle_from_vertical
-        
+
+        # Determine forward/backward lean using Z-axis (depth)
+        # In MediaPipe coordinates:
+        # - X is left-right (not relevant for forward/backward)
+        # - Y is up-down (vertical)
+        # - Z is depth: negative = toward camera (forward), positive = away (backward)
+
+        # For forward bending, the shoulder moves toward the camera relative to hip
+        # So shoulder.z < hip.z means forward lean
+        forward_component = trunk_vector[2]  # Use Z-component, not X!
+
+        # DEBUG LOGGING
+        self.logger.debug(
+            f"Trunk calc: angle_from_vert={angle_from_vertical:.2f}°, forward_comp(Z)={forward_component:.6f}")
+        self.logger.debug(f"  trunk_unit={trunk_unit}, vertical={vertical}")
+        self.logger.debug(f"  cos_angle={cos_angle:.6f}")
+
+        # CRITICAL FIX: MediaPipe Z might be very small (close to 0) for 2D-like poses
+        # If Z-component is negligible, use Y-component instead (vertical displacement)
+        # This handles cases where camera is directly in front and depth info is minimal
+
+        if abs(forward_component) < 1e-4:  # Z-component negligible
+            self.logger.debug(f"Z-component negligible ({forward_component:.6f}), checking Y-component")
+            # Use Y-component: positive Y = downward = forward bend
+            # trunk_vector[1] > 0 means shoulder is lower than expected = forward bend
+            forward_component_y = trunk_vector[1]
+            self.logger.debug(f"Y-component: {forward_component_y:.6f}")
+
+            # If angle from vertical is significant, use it
+            if angle_from_vertical >= 2:
+                # Determine sign from Y-component
+                if forward_component_y > 0:
+                    inclination = angle_from_vertical
+                    self.logger.debug(f"Forward lean (Y-based): {inclination:.2f}°")
+                else:
+                    inclination = -angle_from_vertical
+                    self.logger.debug(f"Backward lean (Y-based): {inclination:.2f}°")
+            else:
+                self.logger.debug(f"Angle too small ({angle_from_vertical:.2f}°), forced to 0°")
+                inclination = 0.0
+        else:
+            # Z-component is significant, use it
+            # Only force to zero if truly vertical (within ±2°)
+            if angle_from_vertical < 2:
+                self.logger.debug(f"Trunk forced to 0° (angle {angle_from_vertical:.2f}° < 2°)")
+                inclination = 0.0
+            elif forward_component < 0:  # Shoulder toward camera = forward lean
+                inclination = angle_from_vertical
+                self.logger.debug(f"Forward lean (Z-based): {inclination:.2f}°")
+            else:  # Shoulder away from camera = backward lean
+                inclination = -angle_from_vertical
+                self.logger.debug(f"Backward lean (Z-based): {inclination:.2f}°")
+
         return inclination
 
     def calculate_segment_angles(self, landmarks: Dict,
-                                visibility: Dict = None) -> Dict[str, float]:
+                                 visibility: Dict = None) -> Dict[str, float]:
         """
         Calculate gravity-based segment angles (arm elevation, trunk inclination).
-        
+
         These angles measure body segment orientation relative to gravity,
         matching IMU-based measurement methodology used in HIPE and Wergonomics.
-        
+
         Args:
             landmarks: Dictionary of landmark coordinates
             visibility: Dictionary of visibility scores (optional)
-            
+
         Returns:
             Dictionary mapping segment angle names to angles
         """
         segment_angles = {}
-        
+
         # Estimate gravity vector from pose
         gravity = self.estimate_gravity_vector(landmarks)
-        
+        self.logger.debug(f"Gravity vector: {gravity}")
+
         # Calculate arm elevation angles
         if 'left_shoulder' in landmarks and 'left_elbow' in landmarks:
             if not visibility or visibility.get('left_shoulder', 1.0) >= self.min_visibility:
@@ -348,7 +373,7 @@ class BiomechanicsCalculator:
                     gravity
                 )
                 segment_angles['left_arm_elevation'] = elevation
-        
+
         if 'right_shoulder' in landmarks and 'right_elbow' in landmarks:
             if not visibility or visibility.get('right_shoulder', 1.0) >= self.min_visibility:
                 elevation = self.calculate_arm_elevation(
@@ -357,36 +382,43 @@ class BiomechanicsCalculator:
                     gravity
                 )
                 segment_angles['right_arm_elevation'] = elevation
-        
+
         # Calculate trunk inclination
         if 'hip_center' in landmarks and 'shoulder_center' in landmarks:
+            self.logger.debug(
+                f"Calculating trunk: hip_center={landmarks['hip_center']}, shoulder_center={landmarks['shoulder_center']}")
             inclination = self.calculate_trunk_inclination(
                 landmarks['hip_center'],
                 landmarks['shoulder_center'],
                 gravity
             )
             segment_angles['trunk_inclination'] = inclination
-        
+            self.logger.debug(f"Trunk inclination result: {inclination:.2f}°")
+        else:
+            self.logger.warning(
+                f"Missing hip_center or shoulder_center for trunk calculation. Available: {list(landmarks.keys())}")
+
         # Calculate neck inclination
         if 'shoulder_center' in landmarks and 'nose' in landmarks:
             if not visibility or visibility.get('nose', 1.0) >= self.min_visibility:
                 # Use same method as trunk but for neck segment
                 neck_vector = np.array(landmarks['nose']) - np.array(landmarks['shoulder_center'])
                 neck_norm = np.linalg.norm(neck_vector)
-                
+
                 if neck_norm > 1e-6:
                     neck_unit = neck_vector / neck_norm
                     vertical = -gravity
                     cos_angle = np.dot(neck_unit, vertical)
                     cos_angle = np.clip(cos_angle, -1.0, 1.0)
                     angle_from_vertical = np.degrees(np.arccos(cos_angle))
-                    
-                    # Determine forward/backward
-                    if neck_vector[0] > 0:
+
+                    # Determine forward/backward using Z-axis (depth)
+                    # Negative Z = toward camera (forward), positive Z = away (backward)
+                    if neck_vector[2] < 0:  # Forward (head toward camera)
                         segment_angles['neck_inclination'] = angle_from_vertical
-                    else:
+                    else:  # Backward (head away from camera)
                         segment_angles['neck_inclination'] = -angle_from_vertical
-        
+
         return segment_angles
 
     # Backward compatibility aliases for tests
@@ -461,7 +493,7 @@ class BiomechanicsCalculator:
                              include_segment_angles: bool = True) -> Dict[str, float]:
         """
         Calculate angles for all defined joints.
-        
+
         This method calculates BOTH joint angles (3-point) and segment angles
         (gravity-based) to support different ergonomic assessment frameworks.
 
@@ -485,7 +517,7 @@ class BiomechanicsCalculator:
             angle = self.calculate_angle_from_landmarks(joint_name, landmarks)
             if angle is not None:
                 angles[joint_name] = angle
-        
+
         # Calculate gravity-based segment angles (for HIPE/Wergonomics)
         if include_segment_angles:
             segment_angles = self.calculate_segment_angles(landmarks, visibility)
@@ -1309,11 +1341,11 @@ class BiomechanicsCalculator:
     def validate_arm_elevation(self, angle: float, posture: str) -> Dict[str, Any]:
         """
         Validate arm elevation angle against expected ranges.
-        
+
         Args:
             angle: Measured arm elevation angle (degrees)
             posture: Expected posture ('arms_at_sides', 'arms_horizontal', 'arms_overhead')
-            
+
         Returns:
             Dictionary with validation results:
             - valid: Boolean indicating if angle is in expected range
@@ -1328,12 +1360,12 @@ class BiomechanicsCalculator:
                 'error': None,
                 'message': f"Unknown posture: {posture}"
             }
-        
+
         expected_range = VALIDATION_THRESHOLDS['arm_elevation'][posture]
         min_angle, max_angle = expected_range
-        
+
         valid = min_angle <= angle <= max_angle
-        
+
         if valid:
             error = 0.0
             message = f"Arm elevation {angle:.1f}° is valid for {posture}"
@@ -1344,7 +1376,7 @@ class BiomechanicsCalculator:
             else:
                 error = angle - max_angle
                 message = f"Arm elevation {angle:.1f}° is {error:.1f}° above expected range for {posture}"
-        
+
         return {
             'valid': valid,
             'expected_range': expected_range,
@@ -1355,11 +1387,11 @@ class BiomechanicsCalculator:
     def validate_trunk_inclination(self, angle: float, posture: str) -> Dict[str, Any]:
         """
         Validate trunk inclination angle against expected ranges.
-        
+
         Args:
             angle: Measured trunk inclination angle (degrees)
             posture: Expected posture ('standing_upright', 'bent_45_forward', 'leaning_backward')
-            
+
         Returns:
             Dictionary with validation results (same format as validate_arm_elevation)
         """
@@ -1370,12 +1402,12 @@ class BiomechanicsCalculator:
                 'error': None,
                 'message': f"Unknown posture: {posture}"
             }
-        
+
         expected_range = VALIDATION_THRESHOLDS['trunk_inclination'][posture]
         min_angle, max_angle = expected_range
-        
+
         valid = min_angle <= angle <= max_angle
-        
+
         if valid:
             error = 0.0
             message = f"Trunk inclination {angle:.1f}° is valid for {posture}"
@@ -1386,7 +1418,7 @@ class BiomechanicsCalculator:
             else:
                 error = angle - max_angle
                 message = f"Trunk inclination {angle:.1f}° is {error:.1f}° above expected range for {posture}"
-        
+
         return {
             'valid': valid,
             'expected_range': expected_range,
@@ -1395,32 +1427,32 @@ class BiomechanicsCalculator:
         }
 
     def calculate_validation_metrics(self, measured_angles: pd.Series,
-                                    ground_truth_angles: pd.Series) -> Dict[str, float]:
+                                     ground_truth_angles: pd.Series) -> Dict[str, float]:
         """
         Calculate validation metrics comparing measured angles to ground truth.
-        
+
         Metrics calculated:
         - MAE (Mean Absolute Error)
         - RMSE (Root Mean Square Error)
         - Correlation (Pearson r)
         - Bias (systematic over/under-estimation)
         - Percentile agreement (P50, P90)
-        
+
         Args:
             measured_angles: Series of measured angles
             ground_truth_angles: Series of ground truth angles (same length)
-            
+
         Returns:
             Dictionary of validation metrics
         """
         if len(measured_angles) != len(ground_truth_angles):
             raise ValueError("Measured and ground truth series must have same length")
-        
+
         # Remove NaN values
         valid_mask = measured_angles.notna() & ground_truth_angles.notna()
         measured = measured_angles[valid_mask].values
         ground_truth = ground_truth_angles[valid_mask].values
-        
+
         if len(measured) == 0:
             return {
                 'mae': np.nan,
@@ -1431,35 +1463,35 @@ class BiomechanicsCalculator:
                 'p90_diff': np.nan,
                 'n_samples': 0
             }
-        
+
         # Calculate errors
         errors = measured - ground_truth
         abs_errors = np.abs(errors)
-        
+
         # Mean Absolute Error
         mae = float(np.mean(abs_errors))
-        
+
         # Root Mean Square Error
         rmse = float(np.sqrt(np.mean(errors ** 2)))
-        
+
         # Correlation
         if len(measured) > 1:
             correlation = float(np.corrcoef(measured, ground_truth)[0, 1])
         else:
             correlation = np.nan
-        
+
         # Bias (systematic error)
         bias = float(np.mean(errors))
-        
+
         # Percentile differences
         p50_measured = np.percentile(measured, 50)
         p50_truth = np.percentile(ground_truth, 50)
         p50_diff = float(abs(p50_measured - p50_truth))
-        
+
         p90_measured = np.percentile(measured, 90)
         p90_truth = np.percentile(ground_truth, 90)
         p90_diff = float(abs(p90_measured - p90_truth))
-        
+
         return {
             'mae': mae,
             'rmse': rmse,
@@ -1471,19 +1503,19 @@ class BiomechanicsCalculator:
         }
 
     def check_validation_targets(self, metrics: Dict[str, float],
-                                angle_type: str = 'arm_elevation') -> Dict[str, bool]:
+                                 angle_type: str = 'arm_elevation') -> Dict[str, bool]:
         """
         Check if validation metrics meet target thresholds.
-        
+
         Args:
             metrics: Dictionary of validation metrics from calculate_validation_metrics
             angle_type: Type of angle ('arm_elevation' or 'trunk_inclination')
-            
+
         Returns:
             Dictionary of boolean flags indicating if targets are met
         """
         targets = VALIDATION_THRESHOLDS['accuracy_targets']
-        
+
         # Determine MAE target based on angle type
         if angle_type == 'arm_elevation':
             mae_target = targets['mae_arm_elevation']
@@ -1491,21 +1523,21 @@ class BiomechanicsCalculator:
             mae_target = targets['mae_trunk_inclination']
         else:
             mae_target = 10.0  # Default
-        
+
         return {
             'mae_acceptable': metrics.get('mae', float('inf')) <= mae_target,
             'correlation_acceptable': metrics.get('correlation', 0.0) >= targets['correlation_min'],
             'bias_acceptable': abs(metrics.get('bias', float('inf'))) <= targets['bias_max'],
             'percentile_acceptable': (
-                metrics.get('p50_diff', float('inf')) <= targets['percentile_agreement'] and
-                metrics.get('p90_diff', float('inf')) <= targets['percentile_agreement']
+                    metrics.get('p50_diff', float('inf')) <= targets['percentile_agreement'] and
+                    metrics.get('p90_diff', float('inf')) <= targets['percentile_agreement']
             ),
             'all_targets_met': (
-                metrics.get('mae', float('inf')) <= mae_target and
-                metrics.get('correlation', 0.0) >= targets['correlation_min'] and
-                abs(metrics.get('bias', float('inf'))) <= targets['bias_max'] and
-                metrics.get('p50_diff', float('inf')) <= targets['percentile_agreement'] and
-                metrics.get('p90_diff', float('inf')) <= targets['percentile_agreement']
+                    metrics.get('mae', float('inf')) <= mae_target and
+                    metrics.get('correlation', 0.0) >= targets['correlation_min'] and
+                    abs(metrics.get('bias', float('inf'))) <= targets['bias_max'] and
+                    metrics.get('p50_diff', float('inf')) <= targets['percentile_agreement'] and
+                    metrics.get('p90_diff', float('inf')) <= targets['percentile_agreement']
             )
         }
 

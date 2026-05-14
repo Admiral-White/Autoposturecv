@@ -19,10 +19,14 @@
 # ======================================================================
 research_aligned:
   # Upper arm elevation thresholds (for time-above analysis)
-  arm_elevation_thresholds: [30, 60, 90]
+  # Extended: 20° (neutral limit), 30° (action level), 45° (moderate),
+  # 60° (high risk), 90° (overhead), 120° (extreme overhead)
+  arm_elevation_thresholds: [20, 30, 45, 60, 90, 120]
 
   # Trunk flexion thresholds (for time-above analysis)
-  trunk_flexion_thresholds: [30, 45, 60, 90]
+  # Extended: 20° (neutral limit), 30° (moderate), 45° (action level),
+  # 60° (high risk), 90° (extreme)
+  trunk_flexion_thresholds: [20, 30, 45, 60, 90]
 
   # Neutral posture thresholds (for recovery metric)
   arm_neutral_max: 20

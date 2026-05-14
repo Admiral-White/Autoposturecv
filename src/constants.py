@@ -512,13 +512,17 @@ def _get_nested(config: Dict, keys: List[str], default: Any) -> Any:
 
 
 # Arm elevation thresholds
+# Extended range: 20° (neutral limit), 30° (action level), 45° (moderate), 
+# 60° (high risk), 90° (overhead), 120° (extreme overhead)
 ARM_ELEVATION_THRESHOLDS: List[float] = _get_nested(
-    _research_config, ['arm', 'elevation_thresholds'], [30, 60, 90]
+    _research_config, ['arm', 'elevation_thresholds'], [20, 30, 45, 60, 90, 120]
 )
 
-# Trunk flexion thresholds
+# Trunk flexion thresholds  
+# Extended range: 20° (neutral limit), 30° (moderate), 45° (action level),
+# 60° (high risk), 90° (extreme)
 TRUNK_FLEXION_THRESHOLDS: List[float] = _get_nested(
-    _research_config, ['trunk', 'flexion_thresholds'], [30, 45, 60, 90]
+    _research_config, ['trunk', 'flexion_thresholds'], [20, 30, 45, 60, 90]
 )
 
 # Neutral posture thresholds

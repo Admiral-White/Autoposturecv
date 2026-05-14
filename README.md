@@ -388,6 +388,7 @@ pytest tests/ --cov=src --cov-report=html
 - [x] REBA ergonomic assessment
 - [x] **HIPE study compliance** (action level assessment) - NEW v2.0
 - [x] **Wergonomics framework** (industry-focused metrics) - NEW v2.0
+- [x] **Discrete bin calculations** (time distribution that sums to 100%) - NEW v2.1
 - [x] Percentile analysis (P50, P90, P95)
 - [x] Time proportion analysis
 - [x] Movement speed characterization
@@ -457,6 +458,14 @@ If you use this software in your research, please cite:
 
 ## Version History
 
+### v2.1.0 (2026-01-29) - Discrete Bin Calculations
+- **NEW:** Discrete bin calculations for time distribution (sums to 100%)
+- **NEW:** Complementary metrics to cumulative thresholds
+- Enhanced research analysis with both cumulative and discrete views
+- Comprehensive test suite for bin calculations
+- Full backward compatibility maintained
+- Documentation: DISCRETE_BINS_DOCUMENTATION.md
+
 ### v2.0.0 (2026-01-29) - Multiple Angle Types
 - **NEW:** Multiple angle definitions (joint, segment, calibrated)
 - **NEW:** Gravity-based segment angles (arm elevation, trunk inclination)
@@ -492,5 +501,5 @@ If you use this software in your research, please cite:
 
 **Last Updated:** 2026-01-29  
 **Python Version:** 3.11.5  
-**Version:** 2.0.0  
+**Version:** 2.1.0  
 **Status:** Production Ready ✅
