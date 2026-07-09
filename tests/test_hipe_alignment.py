@@ -10,7 +10,7 @@ Tests specifically for HIPE study methodological requirements:
 - Metadata propagation
 
 Version: 1.0.0
-Last Updated: 2026-03-14
+Last Updated: 2026-07-09
 """
 
 import unittest

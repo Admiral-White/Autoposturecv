@@ -2,6 +2,8 @@
 # AutoPostureCV - Segment Angle Tests
 # Tests for gravity-based segment angle calculations and validation
 
+# Last Updated: 2026-07-09
+
 import pytest
 import numpy as np
 import pandas as pd

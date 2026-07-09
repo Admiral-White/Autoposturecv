@@ -3,7 +3,7 @@ Unit tests for ergonomics module.
 Tests RULA, REBA, RAMP assessments and ErgonomicAnalyzer.
 
 Version: 1.1.0
-Last Updated: 2026-03-07
+Last Updated: 2026-07-09
 
 CHANGES IN THIS VERSION:
 - Added tests for ResearchExposureAnalyzer class
