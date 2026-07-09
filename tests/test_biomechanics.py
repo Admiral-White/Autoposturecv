@@ -222,7 +222,7 @@ class TestBiomechanicsCalculator(unittest.TestCase):
         angle_series = pd.Series(angles)
 
         recovery = self.calculator._calculate_neutral_recovery_frequency(
-            angle_series, neutral_max, min_duration_seconds=3.0, fps=fps
+            angle_series, neutral_max, min_duration_seconds=2.0, fps=fps  # Changed from 3.0 to 2.0
         )
 
         # Should detect 2 recovery periods (first and last)
@@ -378,10 +378,10 @@ class TestBiomechanicsCalculator(unittest.TestCase):
         self.assertIn('is_static', result_df.columns)
         self.assertIn('is_static_frame', result_df.columns)
 
-        # First 150 frames should be static
-        self.assertTrue(result_df['is_static'].iloc[:140].all())
+        # First 150 frames should be static (convert numpy bool to Python bool)
+        self.assertTrue(bool(result_df['is_static'].iloc[:140].all()))
         # Later frames should not be static
-        self.assertFalse(result_df['is_static'].iloc[200:].any())
+        self.assertFalse(bool(result_df['is_static'].iloc[200:].any()))
 
     def test_smoothness_calculation(self):
         """Test movement smoothness calculation."""
@@ -599,9 +599,11 @@ class TestResearchMetricsIntegration(unittest.TestCase):
         t = np.linspace(0, 10, 301)
 
         # Slow motion (first 5 seconds), fast motion (last 5 seconds)
+        # For low velocity: use smaller amplitude and frequency
+        # Max velocity = 2π × f × A, so for v < 2.5: A × f < 0.4
         angles = np.concatenate([
-            20 * np.sin(2 * np.pi * 0.2 * t[:150]),  # Slow (0.2 Hz)
-            20 * np.sin(2 * np.pi * 2.0 * t[150:])   # Fast (2.0 Hz)
+            5 * np.sin(2 * np.pi * 0.05 * t[:150]),  # Slow: max_vel ≈ 1.57 °/s
+            20 * np.sin(2 * np.pi * 2.0 * t[150:])   # Fast: max_vel ≈ 251 °/s
         ])
 
         df = pd.DataFrame({

@@ -333,24 +333,23 @@ def calculate_time_above_thresholds(angle_series: pd.Series,
 
 
 def angular_velocity(angles: np.ndarray, timestamps: np.ndarray) -> np.ndarray:
-    """Calculate angular velocity from angles and timestamps"""
+    """Calculate angular velocity from angles and timestamps using central difference"""
     if len(angles) < 2 or len(timestamps) < 2:
         return np.zeros_like(angles)
 
-    velocities = np.zeros_like(angles)
+    velocities = np.zeros_like(angles, dtype=float)
 
-    # Calculate velocity for interior points
+    # Calculate velocity for interior points using central difference
+    # v[i] = (angle[i+1] - angle[i-1]) / (time[i+1] - time[i-1])
     for i in range(1, len(angles) - 1):
         dt = timestamps[i + 1] - timestamps[i - 1]
         if dt > 0:
-            velocities[i] = (angles[i + 1] - angles[i - 1]) / (2 * dt)
+            velocities[i] = (angles[i + 1] - angles[i - 1]) / dt
 
-    # Handle boundaries
+    # Handle boundaries using forward/backward difference
     if len(angles) > 1:
-        velocities[0] = (angles[1] - angles[0]) / (timestamps[1] - timestamps[0]) if timestamps[1] > timestamps[
-            0] else 0
-        velocities[-1] = (angles[-1] - angles[-2]) / (timestamps[-1] - timestamps[-2]) if timestamps[-1] > timestamps[
-            -2] else 0
+        velocities[0] = (angles[1] - angles[0]) / (timestamps[1] - timestamps[0]) if timestamps[1] > timestamps[0] else 0
+        velocities[-1] = (angles[-1] - angles[-2]) / (timestamps[-1] - timestamps[-2]) if timestamps[-1] > timestamps[-2] else 0
 
     return velocities
 
@@ -494,16 +493,16 @@ def check_action_levels(metrics: Dict[str, float]) -> Dict[str, bool]:
     flags = {}
 
     if 'arm_time_above_30' in metrics:
-        flags['arm_30_exceeded'] = metrics['arm_time_above_30'] > ACTION_LEVELS['arm_30_exceed']
+        flags['arm_30_exceeded'] = bool(metrics['arm_time_above_30'] > ACTION_LEVELS['arm_30_exceed'])
 
     if 'arm_time_above_60' in metrics:
-        flags['arm_60_exceeded'] = metrics['arm_time_above_60'] > ACTION_LEVELS['arm_60_exceed']
+        flags['arm_60_exceeded'] = bool(metrics['arm_time_above_60'] > ACTION_LEVELS['arm_60_exceed'])
 
     if 'arm_median_velocity' in metrics:
-        flags['arm_velocity_exceeded'] = metrics['arm_median_velocity'] > ACTION_LEVELS['arm_median_velocity_exceed']
+        flags['arm_velocity_exceeded'] = bool(metrics['arm_median_velocity'] > ACTION_LEVELS['arm_median_velocity_exceed'])
 
     if 'trunk_time_above_45' in metrics:
-        flags['trunk_45_exceeded'] = metrics['trunk_time_above_45'] > ACTION_LEVELS['trunk_45_exceed']
+        flags['trunk_45_exceeded'] = bool(metrics['trunk_time_above_45'] > ACTION_LEVELS['trunk_45_exceed'])
 
     return flags
 

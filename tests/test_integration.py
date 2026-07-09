@@ -93,8 +93,8 @@ class TestIntegration(unittest.TestCase):
                 }
 
             poses.append({
-                'frame_idx': i,
-                'landmarks_3d': landmarks_3d,
+                'frame_number': i,  # Changed from frame_idx to frame_number
+                'landmarks': landmarks_3d,  # Changed from landmarks_3d to landmarks
                 'confidence': {'average': 0.8},
                 'timestamp': i / 30.0
             })

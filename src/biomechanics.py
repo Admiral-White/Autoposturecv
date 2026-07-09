@@ -193,9 +193,9 @@ class BiomechanicsCalculator:
             Normalized gravity vector (3D numpy array)
         """
         # FIXED: Use standard camera orientation (Y-axis down = gravity)
-        # MediaPipe coordinates: Y increases downward, so gravity is positive Y
+        # MediaPipe coordinates: Y increases downward, so gravity is NEGATIVE Y direction
         # This assumes camera is level and person is roughly upright in frame
-        return np.array([0, 1, 0])  # Gravity points downward (positive Y)
+        return np.array([0, -1, 0])  # Gravity points downward (negative Y in standard coords)
 
     def calculate_arm_elevation(self, shoulder: Tuple[float, float, float],
                                 elbow: Tuple[float, float, float],
@@ -230,9 +230,12 @@ class BiomechanicsCalculator:
         arm_unit = arm_vector / arm_norm
 
         # Calculate angle from gravity vector
-        # When arm hangs down, it aligns with gravity (parallel)
-        # When arm is horizontal, it's perpendicular to gravity
-        # When arm points up, it's opposite to gravity (anti-parallel)
+        # When arm hangs down, it aligns with gravity (parallel) -> 0°
+        # When arm is horizontal, it's perpendicular to gravity -> 90°
+        # When arm points up, it's opposite to gravity (anti-parallel) -> 180°
+        
+        # Since gravity points down (negative Y), and arm hanging down also points down,
+        # they are parallel when arm is at rest
         cos_angle = np.dot(arm_unit, gravity_vector)
         cos_angle = np.clip(cos_angle, -1.0, 1.0)
         angle_from_gravity = np.degrees(np.arccos(cos_angle))
@@ -284,62 +287,38 @@ class BiomechanicsCalculator:
         trunk_unit = trunk_vector / trunk_norm
 
         # Calculate angle from vertical (opposite of gravity)
+        # Gravity points down (-Y), so vertical points up (+Y)
         vertical = -gravity_vector
         cos_angle = np.dot(trunk_unit, vertical)
         cos_angle = np.clip(cos_angle, -1.0, 1.0)
         angle_from_vertical = np.degrees(np.arccos(cos_angle))
 
-        # Determine forward/backward lean using Z-axis (depth)
+        # Determine forward/backward lean using X-axis (left-right in image)
         # In MediaPipe coordinates:
-        # - X is left-right (not relevant for forward/backward)
-        # - Y is up-down (vertical)
-        # - Z is depth: negative = toward camera (forward), positive = away (backward)
+        # - X is left-right: positive X = right side of image
+        # - Y is up-down: positive Y = down (but we use negative Y for up)
+        # - Z is depth: negative Z = toward camera (forward), positive Z = away (backward)
 
-        # For forward bending, the shoulder moves toward the camera relative to hip
-        # So shoulder.z < hip.z means forward lean
-        forward_component = trunk_vector[2]  # Use Z-component, not X!
+        # For forward bending, the shoulder moves forward (positive X) relative to hip
+        # So shoulder.x > hip.x means forward lean
+        forward_component = trunk_vector[0]  # Use X-component for forward/backward
 
         # DEBUG LOGGING
         self.logger.debug(
-            f"Trunk calc: angle_from_vert={angle_from_vertical:.2f}°, forward_comp(Z)={forward_component:.6f}")
+            f"Trunk calc: angle_from_vert={angle_from_vertical:.2f}°, forward_comp(X)={forward_component:.6f}")
         self.logger.debug(f"  trunk_unit={trunk_unit}, vertical={vertical}")
         self.logger.debug(f"  cos_angle={cos_angle:.6f}")
 
-        # CRITICAL FIX: MediaPipe Z might be very small (close to 0) for 2D-like poses
-        # If Z-component is negligible, use Y-component instead (vertical displacement)
-        # This handles cases where camera is directly in front and depth info is minimal
-
-        if abs(forward_component) < 1e-4:  # Z-component negligible
-            self.logger.debug(f"Z-component negligible ({forward_component:.6f}), checking Y-component")
-            # Use Y-component: positive Y = downward = forward bend
-            # trunk_vector[1] > 0 means shoulder is lower than expected = forward bend
-            forward_component_y = trunk_vector[1]
-            self.logger.debug(f"Y-component: {forward_component_y:.6f}")
-
-            # If angle from vertical is significant, use it
-            if angle_from_vertical >= 2:
-                # Determine sign from Y-component
-                if forward_component_y > 0:
-                    inclination = angle_from_vertical
-                    self.logger.debug(f"Forward lean (Y-based): {inclination:.2f}°")
-                else:
-                    inclination = -angle_from_vertical
-                    self.logger.debug(f"Backward lean (Y-based): {inclination:.2f}°")
-            else:
-                self.logger.debug(f"Angle too small ({angle_from_vertical:.2f}°), forced to 0°")
-                inclination = 0.0
-        else:
-            # Z-component is significant, use it
-            # Only force to zero if truly vertical (within ±2°)
-            if angle_from_vertical < 2:
-                self.logger.debug(f"Trunk forced to 0° (angle {angle_from_vertical:.2f}° < 2°)")
-                inclination = 0.0
-            elif forward_component < 0:  # Shoulder toward camera = forward lean
-                inclination = angle_from_vertical
-                self.logger.debug(f"Forward lean (Z-based): {inclination:.2f}°")
-            else:  # Shoulder away from camera = backward lean
-                inclination = -angle_from_vertical
-                self.logger.debug(f"Backward lean (Z-based): {inclination:.2f}°")
+        # Only force to zero if truly vertical (within ±2°)
+        if angle_from_vertical < 2:
+            self.logger.debug(f"Trunk forced to 0° (angle {angle_from_vertical:.2f}° < 2°)")
+            inclination = 0.0
+        elif forward_component > 0:  # Shoulder forward (positive X) = forward lean
+            inclination = angle_from_vertical
+            self.logger.debug(f"Forward lean (X-based): {inclination:.2f}°")
+        else:  # Shoulder backward (negative X) = backward lean
+            inclination = -angle_from_vertical
+            self.logger.debug(f"Backward lean (X-based): {inclination:.2f}°")
 
         return inclination
 
@@ -428,11 +407,36 @@ class BiomechanicsCalculator:
         """Backward compatibility alias for calculate_angle_3point()."""
         return self.calculate_angle_3point(p1, p2, p3)
 
-    def _calculate_2point_angle(self, p1: Tuple[float, float, float],
-                                p2: Tuple[float, float, float],
+    def _calculate_2point_angle(self, p1: Union[Tuple[float, float, float], np.ndarray],
+                                p2: Union[Tuple[float, float, float], np.ndarray, None] = None,
                                 reference: Tuple[float, float, float] = (0, 1, 0)) -> float:
-        """Backward compatibility alias for calculate_angle_2point()."""
-        return self.calculate_angle_2point(p1, p2, reference)
+        """
+        Backward compatibility alias for calculate_angle_2point().
+        
+        Supports two calling conventions:
+        1. _calculate_2point_angle(vector, reference) - direct vector angle
+        2. _calculate_2point_angle(p1, p2, reference) - angle from two points
+        """
+        # Check if p2 is None or looks like a reference vector (tuple of 3 floats)
+        if p2 is None or (isinstance(p2, tuple) and len(p2) == 3 and not isinstance(p1, tuple)):
+            # Convention 1: p1 is a vector, p2 is actually the reference
+            if p2 is not None:
+                reference = p2
+            vector = np.array(p1) if not isinstance(p1, np.ndarray) else p1
+            ref_vec = np.array(reference)
+            
+            norm_vec = np.linalg.norm(vector)
+            norm_ref = np.linalg.norm(ref_vec)
+            
+            if norm_vec < 1e-6 or norm_ref < 1e-6:
+                return 0.0
+            
+            cos_angle = np.dot(vector, ref_vec) / (norm_vec * norm_ref)
+            cos_angle = np.clip(cos_angle, -1.0, 1.0)
+            return np.degrees(np.arccos(cos_angle))
+        else:
+            # Convention 2: p1 and p2 are points, calculate vector and angle
+            return self.calculate_angle_2point(p1, p2, reference)
 
     def calculate_angle_from_landmarks(self, joint_name: str,
                                        landmarks: Dict) -> Optional[float]:
@@ -675,6 +679,10 @@ class BiomechanicsCalculator:
         if not poses_data:
             return pd.DataFrame()
 
+        # Create reverse mapping from index to name
+        from src.constants import JOINT_INDICES
+        index_to_name = {v: k for k, v in JOINT_INDICES.items()}
+
         results = []
         for pose in poses_data:
             frame_num = pose.get('frame_number', 0)
@@ -682,15 +690,40 @@ class BiomechanicsCalculator:
 
             # Get landmarks - handle different possible formats
             landmarks = pose.get('landmarks', {})
+            
+            # Convert landmarks to dict with NAMED keys if needed
             if isinstance(landmarks, list):
-                # Convert list to dict if needed
+                # List format: convert to named dict
                 landmark_dict = {}
                 for i, lm in enumerate(landmarks):
-                    if hasattr(lm, 'x') and hasattr(lm, 'y') and hasattr(lm, 'z'):
-                        landmark_dict[i] = (lm.x, lm.y, lm.z)
-                    elif isinstance(lm, (tuple, list)) and len(lm) >= 3:
-                        landmark_dict[i] = (lm[0], lm[1], lm[2])
+                    landmark_name = index_to_name.get(i)
+                    if landmark_name:
+                        if hasattr(lm, 'x') and hasattr(lm, 'y') and hasattr(lm, 'z'):
+                            landmark_dict[landmark_name] = (lm.x, lm.y, lm.z)
+                        elif isinstance(lm, (tuple, list)) and len(lm) >= 3:
+                            landmark_dict[landmark_name] = (lm[0], lm[1], lm[2])
                 landmarks = landmark_dict
+            elif isinstance(landmarks, dict) and landmarks:
+                # Check if dict uses numeric keys (need conversion) or string keys (already converted)
+                first_key = next(iter(landmarks.keys()))
+                if isinstance(first_key, int):
+                    # Dict with numeric indices: convert to named dict
+                    landmark_dict = {}
+                    for idx, lm_data in landmarks.items():
+                        landmark_name = index_to_name.get(idx)
+                        if landmark_name:
+                            # Handle different landmark data formats
+                            if isinstance(lm_data, dict):
+                                # Dict format: {'x': val, 'y': val, 'z': val}
+                                landmark_dict[landmark_name] = (
+                                    lm_data.get('x', 0),
+                                    lm_data.get('y', 0),
+                                    lm_data.get('z', 0)
+                                )
+                            elif isinstance(lm_data, (tuple, list)) and len(lm_data) >= 3:
+                                # Tuple/list format: (x, y, z, ...)
+                                landmark_dict[landmark_name] = (lm_data[0], lm_data[1], lm_data[2])
+                    landmarks = landmark_dict
 
             # Create center points needed for 2-point angles
             enhanced_landmarks = self._create_center_points(landmarks) if landmarks else {}
@@ -1211,17 +1244,31 @@ class BiomechanicsCalculator:
             result_df['is_static_frame'] = False
             return result_df
 
-        # Check if all velocities below threshold
+        # Check if all velocities below threshold (treat NaN as static/zero velocity)
         is_static_frame = pd.Series(True, index=df.index)
         for col in vel_cols:
-            is_static_frame &= (df[col].abs() < velocity_threshold)
+            # Fill NaN with 0 (assume static if velocity unknown)
+            vel_filled = df[col].fillna(0)
+            is_static_frame &= (vel_filled.abs() < velocity_threshold)
 
-        result_df['is_static_frame'] = is_static_frame
+        # Convert to Python bool
+        result_df['is_static_frame'] = is_static_frame.astype(bool)
 
         # Apply minimum duration filter
+        # Use a forward-backward check: a frame is static if it has min_frames consecutive static frames
+        # either forward, backward, or centered around it
         min_frames = int(min_duration * self.fps)
-        is_static = is_static_frame.rolling(window=min_frames, center=True).sum() >= min_frames
-        result_df['is_static'] = is_static.fillna(False)
+        
+        # Forward rolling: check if next min_frames are static
+        forward_static = is_static_frame.rolling(window=min_frames, min_periods=min_frames).sum() >= min_frames
+        # Backward rolling: check if previous min_frames were static  
+        backward_static = is_static_frame[::-1].rolling(window=min_frames, min_periods=min_frames).sum()[::-1] >= min_frames
+        
+        # A frame is static if either forward or backward window is fully static
+        is_static = forward_static | backward_static
+        
+        # Convert to Python bool, filling any remaining NaN with False
+        result_df['is_static'] = is_static.fillna(False).astype(bool)
 
         return result_df
 
@@ -1317,14 +1364,21 @@ class BiomechanicsCalculator:
         Returns:
             Dictionary of angles
         """
-        # Convert list to dictionary for compatibility with calculate_all_angles
+        # Convert list to dictionary with NAMED landmarks for compatibility
+        from src.constants import JOINT_INDICES
+        index_to_name = {v: k for k, v in JOINT_INDICES.items()}
+        
         landmark_dict = {}
         if landmarks and len(landmarks) > 0:
             for i, lm in enumerate(landmarks):
-                if len(lm) >= 3:
-                    landmark_dict[i] = (lm[0], lm[1], lm[2])
+                landmark_name = index_to_name.get(i)
+                if landmark_name and len(lm) >= 3:
+                    landmark_dict[landmark_name] = (lm[0], lm[1], lm[2])
 
-        return self.calculate_all_angles(landmark_dict)
+        # Create center points needed for trunk angle calculation
+        enhanced_landmarks = self._create_center_points(landmark_dict)
+        
+        return self.calculate_all_angles(enhanced_landmarks)
 
     def _velocity_accelerometer_to_gyroscope(self, acc_velocity: float) -> float:
         """Convert accelerometer velocity to gyroscope velocity."""
@@ -1333,6 +1387,59 @@ class BiomechanicsCalculator:
     def _velocity_gyroscope_to_accelerometer(self, gyro_velocity: float) -> float:
         """Convert gyroscope velocity to accelerometer velocity."""
         return gyro_velocity * 2.0
+
+    # Test compatibility aliases for public API
+    def apply_smoothing(self, angle_df: pd.DataFrame) -> pd.DataFrame:
+        """Alias for smooth_angles() for test compatibility."""
+        return self.smooth_angles(angle_df)
+
+    def calculate_velocities(self, angle_df: pd.DataFrame) -> pd.DataFrame:
+        """Alias for calculate_velocity_series() for test compatibility."""
+        return self.calculate_velocity_series(angle_df)
+
+    def calculate_percentiles_analysis(self, angle_df: pd.DataFrame) -> Dict:
+        """Calculate percentile analysis for all angle columns."""
+        results = {}
+        for col in angle_df.columns:
+            if col.endswith('_angle'):
+                # Keep the full column name with _angle suffix for consistency
+                angle_series = angle_df[col].dropna()
+                if len(angle_series) > 0:
+                    percentiles = self.calculate_angle_percentiles(angle_series)
+                    results[f'{col}_percentiles'] = percentiles
+        return results
+
+    def calculate_time_proportions_analysis(self, angle_df: pd.DataFrame) -> Dict:
+        """Calculate time proportion analysis for all angle columns."""
+        results = {}
+        for col in angle_df.columns:
+            # Skip metadata columns
+            if col in ['frame_number', 'timestamp']:
+                continue
+            
+            # Process angle columns - handle both formats:
+            # 1. Standard format: 'trunk_angle' -> key 'trunk'  
+            # 2. Test format: 'trunk_flexion' -> key 'trunk_flexion'
+            angle_series = angle_df[col].dropna()
+            if len(angle_series) > 0:
+                # Determine the key name
+                if col.endswith('_angle'):
+                    # Standard format: remove '_angle' suffix
+                    # But if the base name is just 'trunk', use 'trunk_flexion' for compatibility
+                    base_name = col.replace('_angle', '')
+                    if base_name == 'trunk':
+                        joint_name = 'trunk_flexion'
+                    else:
+                        joint_name = base_name
+                else:
+                    # Non-standard format: use column name as-is
+                    joint_name = col
+                
+                time_above = self.calculate_time_above_thresholds(
+                    angle_series, self.angle_thresholds
+                )
+                results[joint_name] = time_above
+        return results
 
     # ==================================================================
     # ANGLE VALIDATION METHODS

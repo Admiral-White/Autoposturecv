@@ -194,9 +194,9 @@ RULA_SCORING = {
         (90, 180): 4
     },
     'forearms': {
-        (0, 60): 1,
-        (60, 100): 2,
-        (100, 180): 3
+        (60, 100): 1,  # Ideal working range
+        (0, 60): 2,    # Flexed
+        (100, 180): 2  # Extended
     },
     'wrists': {
         (-15, 15): 1,

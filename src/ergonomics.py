@@ -212,7 +212,8 @@ class ResearchExposureAnalyzer:
 
     def calculate_neutral_recovery_frequency(self, angle_series: pd.Series,
                                             neutral_max: float,
-                                            min_duration_seconds: float = 3.0) -> Dict[str, float]:
+                                            min_duration_seconds: float = 3.0,
+                                            fps: float = None) -> Dict[str, float]:
         """
         Calculate frequency of neutral posture recovery periods.
 
@@ -223,6 +224,7 @@ class ResearchExposureAnalyzer:
             angle_series: Series of angle values
             neutral_max: Maximum angle considered "neutral"
             min_duration_seconds: Minimum duration to count as recovery
+            fps: Frames per second (optional, uses self.fps if not provided)
 
         Returns:
             Dictionary with:
@@ -231,6 +233,9 @@ class ResearchExposureAnalyzer:
             - 'avg_recovery_duration': Average duration of recovery periods (seconds)
             - 'num_recovery_periods': Number of recovery periods detected
         """
+        if fps is None:
+            fps = self.fps
+            
         if angle_series.empty:
             return {
                 'frequency_per_minute': 0.0,
@@ -288,19 +293,19 @@ class ResearchExposureAnalyzer:
 
         # Arm >30° time (action level: >50% of workday)
         if 'arm_time_above_30' in metrics:
-            flags['arm_30_exceeded'] = metrics['arm_time_above_30'] > self.action_levels['arm_30_exceed']
+            flags['arm_30_exceeded'] = bool(metrics['arm_time_above_30'] > self.action_levels['arm_30_exceed'])
 
         # Arm >60° time (action level: >10% of workday)
         if 'arm_time_above_60' in metrics:
-            flags['arm_60_exceeded'] = metrics['arm_time_above_60'] > self.action_levels['arm_60_exceed']
+            flags['arm_60_exceeded'] = bool(metrics['arm_time_above_60'] > self.action_levels['arm_60_exceed'])
 
         # Arm median velocity (action level: >30 °/s, converted from 60 °/s)
         if 'arm_median_velocity' in metrics:
-            flags['arm_velocity_exceeded'] = metrics['arm_median_velocity'] > self.action_levels['arm_median_velocity_exceed']
+            flags['arm_velocity_exceeded'] = bool(metrics['arm_median_velocity'] > self.action_levels['arm_median_velocity_exceed'])
 
         # Trunk >45° time (action level: >12.5% of workday, equivalent to 1 hour)
         if 'trunk_time_above_45' in metrics:
-            flags['trunk_45_exceeded'] = metrics['trunk_time_above_45'] > self.action_levels['trunk_45_exceed']
+            flags['trunk_45_exceeded'] = bool(metrics['trunk_time_above_45'] > self.action_levels['trunk_45_exceed'])
 
         return flags
 
@@ -468,7 +473,10 @@ class ResearchExposureAnalyzer:
             results['recovery_metrics'][joint_name] = recovery
 
             # Calculate velocity metrics if available (for arm, trunk, AND neck)
-            if velocity_df is not None and joint_name in velocity_tracked_joints:
+            if joint_name in velocity_tracked_joints:
+                # Check velocity_df first, then fall back to angles_df
+                df_to_check = velocity_df if velocity_df is not None else angles_df
+                
                 self.logger.debug(f"  {joint_name} is in velocity_tracked_joints - checking for velocity data")
                 vel_col_candidates = [
                     f'{joint_name}_angle_velocity',
@@ -478,10 +486,10 @@ class ResearchExposureAnalyzer:
 
                 vel_series = None
                 for vel_col in vel_col_candidates:
-                    if vel_col in velocity_df.columns:
+                    if vel_col in df_to_check.columns:
                         self.logger.debug(f"    Found velocity column: {vel_col}")
                         # Apply the same interpolation safety to velocity
-                        vel_series = velocity_df[vel_col].interpolate(
+                        vel_series = df_to_check[vel_col].interpolate(
                             method='linear', limit=interp_limit
                         ).dropna()
                         break
@@ -504,8 +512,6 @@ class ResearchExposureAnalyzer:
                     results.setdefault('median_velocities', {})[joint_name] = vel_p50
                 else:
                     self.logger.warning(f"  ✗ No velocity data found for {joint_name}")
-            elif joint_name in velocity_tracked_joints:
-                self.logger.warning(f"  ✗ {joint_name} should have velocity but velocity_df is None")
 
         # Calculate summary metrics for action level checking
         summary_metrics = {}
@@ -787,7 +793,7 @@ class RULAAssessor(RiskAssessor):
         Score forearm (elbow) position.
 
         Returns:
-            Forearm score component (0-3)
+            Forearm score component (0-2, where 0 = ideal)
         """
         left_angle = angles.get('left_elbow_angle', np.nan)
         right_angle = angles.get('right_elbow_angle', np.nan)
@@ -1167,6 +1173,10 @@ class REBAAssessor(RiskAssessor):
         # Determine leg posture based on knee angles
         max_knee = max([k for k in [left_knee, right_knee] if not np.isnan(k)], default=0)
 
+        # Check for kneeling first (specific posture)
+        if self._check_kneeling_posture(angles):
+            return 3
+        
         if max_knee < 10:
             # Standing with knees nearly straight
             return 1  # Bilateral weight bearing
@@ -1177,12 +1187,10 @@ class REBAAssessor(RiskAssessor):
                 return 2
             return 1
         elif max_knee < 60:
-            # Moderate knee flexion (kneeling/squatting)
-            if self._check_kneeling_posture(angles):
-                return 3
+            # Moderate knee flexion (squatting)
             return 2
         else:
-            # Deep knee flexion
+            # Deep knee flexion (not kneeling)
             return 4
 
     def _check_unilateral_weight_bearing(self, angles: Dict) -> bool:

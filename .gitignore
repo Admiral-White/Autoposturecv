@@ -1,8 +1,10 @@
 # IDE Settings
 .idea/
 *.iml
+.kiro/
 
 # Virtual Environment
+.venv/
 cvenv/
 venv/
 ENV/
@@ -21,6 +23,12 @@ figures/
 # Python Cache
 __pycache__/
 *.py[cod]
+
+# Testing Cache
+.pytest_cache/
+
+# Case-sensitive heavy folders
+Report_To_Review/
 
 # Large media files
 *.mp4

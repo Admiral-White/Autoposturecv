@@ -542,8 +542,8 @@ class TestResearchExposureAnalyzer(unittest.TestCase):
         self.assertIn('action_level_flags', results)
         self.assertIn('summary', results)
 
-        # Verify arm elevation thresholds
-        arm_data = results['arm_elevation']['upper_arms_angle']
+        # Verify arm elevation thresholds (joint name without '_angle' suffix)
+        arm_data = results['arm_elevation']['upper_arms']
         self.assertIn(30, arm_data)
         self.assertIn(60, arm_data)
         self.assertIn(90, arm_data)
