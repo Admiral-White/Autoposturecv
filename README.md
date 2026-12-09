@@ -459,6 +459,6 @@ If you use this software in your research, please cite:
 
 ---
 
-**Last Updated:** 2025-01-12  
+**Last Updated:** 2026-03-15  
 **Python Version:** 3.11.5  
 **Status:** Production Ready ✅
