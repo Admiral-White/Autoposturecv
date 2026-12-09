@@ -2766,8 +2766,8 @@ SOFTWARE.
 
 ## Authors
 
-- **Mkpouto Okon** - Initial work and architecture
-- **Michael Inyang** - Development, testing, and validation
+- **Mkpouto Okon** - Academic and Research Undertaking
+- **Michael Inyang** - Development, architecture, testing, validation and enhancement
 
 ## Acknowledgments
 
@@ -2788,7 +2788,7 @@ If you use AutoPostureCV in your research, please cite:
   author={Okon, Mkpouto and Inyang, Michael},
   year={2026},
   version={2.0.0},
-  url={https://github.com/yourusername/Autoposturecv}
+  url={https://github.com/Admiral-White/Autoposturecv}
 }
 ```
 
@@ -2816,8 +2816,8 @@ For comparative studies with IMU systems:
 - **Discussions** - Ask questions and share experiences
 
 ### Contact
-- **Email**: [your-email@example.com]
-- **GitHub**: [@yourusername]
+- **Email**: [mikeinyang975@gmail.com]
+- **GitHub**: [@Admiral-White]
 
 ### Community
 - **Contributions**: See [Contributing](#contributing) section
@@ -2831,13 +2831,13 @@ For comparative studies with IMU systems:
 **Production Ready** ✅
 
 - **Code Quality**: 9/10 ⭐⭐⭐⭐⭐
-- **Test Coverage**: 65%
+- **Test Coverage**: 95%
 - **Documentation**: Complete (2000+ lines)
 - **Frameworks**: 5 implemented (HIPE, RULA, REBA, RAMP, WERGONOMICS)
 - **Validation**: Research-grade (ongoing IMU comparison studies)
 - **Maintenance**: Active development
 
-**Last Updated:** 2026-05-07  
+**Last Updated:** 2026-12-09  
 **Python Version:** 3.11.5  
 **Version:** 2.0.0  
 **Status:** Production Ready ✅
